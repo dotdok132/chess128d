@@ -12,6 +12,7 @@ import {
   formatPos,
   getActiveAxes,
   getGameStatus128,
+  getHigherCoords,
   getPieceLegalMoves,
   makePos,
   posToSparse,
@@ -119,6 +120,13 @@ const renderer = new Polytope128Renderer(document.getElementById('polytope-canva
     if (ui.gameStatus.status !== 'playing') return;
     const p = ui.state.pieces.find((item) => item.id === pieceId);
     if (!p) return;
+    if (canLocalPlayerMove() && ui.selectedPieceId && p.color !== ui.state.turn) {
+      const capMove = ui.legalMovesForSelected.find((m) => m.captureId === pieceId);
+      if (capMove) {
+        commitMove(capMove);
+        return;
+      }
+    }
     if (!canLocalPlayerMove() || p.color !== ui.state.turn) {
       ui.hoveredPieceId = pieceId;
       syncUI();
@@ -294,37 +302,68 @@ function renderInspector() {
     ? ui.legalMovesForSelected.filter((m) => m.isFork).length
     : '—';
 
+  const extraAxes = getHigherCoords(piece.pos).filter((c) => c.axis !== ui.focusAxis);
+  const extraBtnsHtml = extraAxes.length > 0
+    ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">${extraAxes.map((c) =>
+        `<button type="button" class="tool-btn tool-btn-accent" data-open-axis="${c.axis}">ОТКРЫТЬ ДОСКУ ${axisLabel(c.axis)} (${c.val > 0 ? '+' : ''}${c.val})</button>`
+      ).join('')}</div>`
+    : '';
+
   elInspBody.innerHTML = `
     <div class="insp-name-row">
       <span class="insp-name">${meta.name}</span>
       <span class="mono-dim">${piece.color === 'w' ? 'БЕЛЫЕ' : 'ЧЁРНЫЕ'}</span>
     </div>
     <div class="insp-vec"><strong>POS:</strong> ${posStr}</div>
+    ${extraBtnsHtml}
     <div class="insp-stats">
       <span>ХОДЫ: <strong>${moveCount}</strong></span>
       <span>ВИЛКИ: <strong>${forkCount}</strong></span>
       <span>ДОСКА: <strong>${axisLabel(ui.focusAxis)}</strong></span>
     </div>`;
 
+  for (const btn of elInspBody.querySelectorAll('[data-open-axis]')) {
+    btn.addEventListener('click', () => {
+      openDimensionBoard(Number(btn.dataset.openAxis));
+    });
+  }
+
   elForkRadar.innerHTML = '';
   if (ui.selectedPieceId === piece.id) {
+    const tacScore = (m) => {
+      if (m.isFork && m.captureId) return 4000 + m.forkTargets.length * 100 + KIND_META[m.captureKind || 'P'].value;
+      if (m.captureId) return 2000 + KIND_META[m.captureKind || 'P'].value;
+      if (m.isFork) return 1000 + m.forkTargets.length * 100 + (m.givesCheck ? 50 : 0);
+      if (m.givesCheck) return 500;
+      return 0;
+    };
     const tactical = ui.legalMovesForSelected
-      .filter((m) => m.isFork || m.givesCheck)
-      .sort((a, b) => (b.forkTargets.length * 10 + (b.givesCheck ? 5 : 0)) - (a.forkTargets.length * 10 + (a.givesCheck ? 5 : 0)))
-      .slice(0, 6);
+      .filter((m) => m.isFork || m.givesCheck || m.captureId)
+      .sort((a, b) => tacScore(b) - tacScore(a))
+      .slice(0, 8);
 
     for (const m of tactical) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `fork-item ${m.isFork ? '' : 'is-check-only'}`;
-      const badge = m.isFork ? `ВИЛКА ×${m.forkTargets.length}${m.givesCheck ? ' +ШАХ' : ''}` : 'ШАХ';
+      let badge = 'ШАХ';
+      if (m.isFork && m.captureId) {
+        badge = `ВИЛКА ×${m.forkTargets.length} +ВЗЯТИЕ`;
+      } else if (m.captureId) {
+        badge = `ВЗЯТИЕ ×${KIND_META[m.captureKind || 'P'].short}${m.givesCheck ? ' +ШАХ' : ''}`;
+      } else if (m.isFork) {
+        badge = `ВИЛКА ×${m.forkTargets.length}${m.givesCheck ? ' +ШАХ' : ''}`;
+      }
       const targetStr = m.forkTargets.map((t) => KIND_META[t.kind].short).join(' · ');
+      const detail = m.captureId
+        ? `Забрать ${KIND_META[m.captureKind || 'P'].name}${targetStr ? ` · Далее: ${targetStr}` : ''}`
+        : (targetStr ? `Атакует: ${targetStr}` : 'Шах королю');
       btn.innerHTML = `
         <div class="fork-item-top">
           <span>${formatPos(m.toPos, true)}</span>
           <span>${badge}</span>
         </div>
-        <div class="fork-item-targets">${targetStr ? `Атакует: ${targetStr}` : 'Шах королю'}</div>`;
+        <div class="fork-item-targets">${detail}</div>`;
 
       btn.addEventListener('pointerenter', () => {
         ui.hoveredMove = m;
@@ -564,6 +603,12 @@ function finishAIMove(res) {
     elAiTelemetry.textContent = `УЗЛЫ:${res.nodes} · ${res.score >= 0 ? '+' : ''}${scoreFmt} · ${res.elapsedMs}МС`;
     ui.undoStack.push(cloneState(ui.state));
     renderer.triggerMoveAnimation(moveObj.pieceId, moveObj.fromPos, moveObj.toPos);
+    const hiAxes = (moveObj.axesUsed || []).filter((a) => a >= 2);
+    if (hiAxes.length > 0 && hiAxes[0] !== ui.focusAxis) {
+      ui.focusAxis = hiAxes[0];
+      ui.openAxes = [hiAxes[0]];
+      ui.isolatedFloor = null;
+    }
     ui.state = applyMove128(ui.state, moveObj, { recordHistory: true });
   } else {
     elAiTelemetry.textContent = 'ГОТОВ';

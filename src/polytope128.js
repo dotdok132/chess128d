@@ -14,6 +14,21 @@ import {
 } from './engine128.js';
 import { getPieceSprite } from './pieces.js';
 
+function pointInQuad(px, py, quad) {
+  if (!quad || quad.length !== 4) return false;
+  let pos = 0;
+  let neg = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = quad[i];
+    const b = quad[(i + 1) % 4];
+    const cross = (b.sx - a.sx) * (py - a.sy) - (b.sy - a.sy) * (px - a.sx);
+    if (cross > 0) pos++;
+    else if (cross < 0) neg++;
+    if (pos > 0 && neg > 0) return false;
+  }
+  return true;
+}
+
 function mat3Mul(A, B) {
   const out = new Float64Array(9);
   for (let r = 0; r < 3; r++) {
@@ -344,6 +359,12 @@ export class Polytope128Renderer {
         return;
       }
 
+      const capHit = this.pickCaptureMove(px, py);
+      if (capHit) {
+        this.canvas.classList.add('is-pointer');
+        this.callbacks.onHoverMove(capHit.move);
+        return;
+      }
       const friendlyHit = this.pickFriendlyPiece(px, py);
       if (friendlyHit) {
         this.canvas.classList.add('is-pointer');
@@ -375,6 +396,11 @@ export class Polytope128Renderer {
         const rect = this.canvas.getBoundingClientRect();
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
+        const capHit = this.pickCaptureMove(px, py);
+        if (capHit) {
+          this.callbacks.onClickMove(capHit.move);
+          return;
+        }
         const friendlyHit = this.pickFriendlyPiece(px, py);
         if (friendlyHit) {
           this.callbacks.onClickPiece(friendlyHit.piece.id);
@@ -418,6 +444,26 @@ export class Polytope128Renderer {
     return best;
   }
 
+  pickCaptureMove(px, py) {
+    const iso = this.snapshot?.isolatedFloor ?? null;
+    let best = null;
+    let bestScore = Infinity;
+    for (const item of this.hitMoves) {
+      if (!item.move.captureId) continue;
+      if (iso !== null && item.floor !== iso) continue;
+      const dSprite = item.capSx !== null ? Math.hypot(px - item.capSx, py - item.capSy) : Infinity;
+      const dTile = Math.hypot(px - item.sx, py - item.sy);
+      const hitSprite = dSprite <= item.capRadius;
+      const hitQuad = pointInQuad(px, py, item.quad);
+      if (hitSprite || hitQuad) {
+        const d = Math.min(dSprite, dTile);
+        const score = d - item.z * 1.4;
+        if (score < bestScore) { bestScore = score; best = item; }
+      }
+    }
+    return best;
+  }
+
   pickMove(px, py) {
     const iso = this.snapshot?.isolatedFloor ?? null;
     let best = null;
@@ -425,8 +471,9 @@ export class Polytope128Renderer {
     for (const item of this.hitMoves) {
       if (iso !== null && item.floor !== iso) continue;
       const d = Math.hypot(px - item.sx, py - item.sy);
-      if (d < 22) {
-        const score = d - item.z * 1.4;
+      const dSprite = item.capSx !== null ? Math.hypot(px - item.capSx, py - item.capSy) : Infinity;
+      if (pointInQuad(px, py, item.quad) || d < item.radius || dSprite <= item.capRadius) {
+        const score = Math.min(d, dSprite) - item.z * 1.4;
         if (score < bestScore) { bestScore = score; best = item; }
       }
     }
@@ -579,6 +626,16 @@ export class Polytope128Renderer {
       this.enqueueFloor(drawList, pal, floorVal, focusAxis, state, selectedPieceId, movesByFloorCell, hoveredMove, dimmed);
     }
 
+    // Map capturable enemy piece IDs -> Move for instant targeting rings & hit priority
+    const captureMoveByEnemyId = new Map();
+    for (const m of legalMoves) {
+      if (m.captureId) captureMoveByEnemyId.set(m.captureId, m);
+    }
+
+    // Index pieces by ID for fast offset/projection lookup
+    const pieceById = new Map();
+    for (const p of state.pieces) pieceById.set(p.id, p);
+
     // Pieces
     for (const p of state.pieces) {
       const usePos = (this.anim && this.anim.pieceId === p.id && animPos) ? animPos : p.pos;
@@ -589,15 +646,30 @@ export class Polytope128Renderer {
 
       // Extra higher-D badge (ONLY for coordinates on axes OTHER than the currently displayed focusAxis!)
       const extraCoords = getHigherCoords(p.pos).filter((c) => c.axis !== focusAxis);
+      const capMove = captureMoveByEnemyId.get(p.id) || null;
+      const isSelected = p.id === selectedPieceId;
+      const isCapturable = Boolean(capMove);
+      const isHoveredCap = Boolean(
+        capMove && hoveredMove && hoveredMove.captureId === p.id && hoveredMove.pieceId === capMove.pieceId
+      );
+
+      let pieceAlpha = 1;
+      if (dimmed) {
+        pieceAlpha = isCapturable ? 0.5 : (extraCoords.length > 0 ? 0.16 : 0.2);
+      } else if (extraCoords.length > 0 && !isSelected && !isCapturable) {
+        pieceAlpha = 0.54;
+      }
 
       drawList.push({
         z: proj.z + 0.18,
         draw: () => this.drawPiece3D(
           ctx, pal, p, proj,
-          p.id === selectedPieceId,
+          isSelected,
           p.id === hoveredPieceId,
           extraCoords,
-          dimmed ? 0.2 : 1
+          pieceAlpha,
+          isCapturable,
+          isHoveredCap
         ),
       });
 
@@ -614,9 +686,31 @@ export class Polytope128Renderer {
     // Register legal move hit targets & draw gold fork octahedron badges
     for (const m of legalMoves) {
       const f = m.toPos[focusAxis];
-      const proj = this.projectFloorPoint(m.toPos[0], m.toPos[1], f);
+      const mx = m.toPos[0];
+      const my = m.toPos[1];
+      const proj = this.projectFloorPoint(mx, my, f);
+      const quad = [
+        this.projectFloorPoint(mx - 0.5, my - 0.5, f),
+        this.projectFloorPoint(mx + 0.5, my - 0.5, f),
+        this.projectFloorPoint(mx + 0.5, my + 0.5, f),
+        this.projectFloorPoint(mx - 0.5, my + 0.5, f),
+      ];
       const isHov = hoveredMove && posEquals(hoveredMove.toPos, m.toPos) && hoveredMove.pieceId === m.pieceId;
       const dimmed = isolatedFloor !== null && f !== isolatedFloor;
+
+      let capSx = null;
+      let capSy = null;
+      let capRadius = 0;
+      if (m.captureId) {
+        const enemy = pieceById.get(m.captureId);
+        if (enemy) {
+          const [ex, ez] = pieceOffset.get(enemy.id) || [0, 0];
+          const ep = this.projectFloorPoint(enemy.pos[0], enemy.pos[1], enemy.pos[focusAxis], ex, ez);
+          capSx = ep.sx;
+          capSy = ep.sy - 14 * ep.persp;
+          capRadius = Math.max(20, 24 * ep.persp * this.zoom);
+        }
+      }
 
       if (m.isFork || isHov) {
         drawList.push({
@@ -631,6 +725,11 @@ export class Polytope128Renderer {
         sx: proj.sx,
         sy: proj.sy,
         z: proj.z,
+        quad,
+        radius: Math.max(18, 22 * proj.persp * this.zoom),
+        capSx,
+        capSy,
+        capRadius,
       });
     }
 
@@ -863,7 +962,7 @@ export class Polytope128Renderer {
     }
   }
 
-  drawPiece3D(ctx, pal, piece, proj, isSelected, isHovered, extraCoords, alpha) {
+  drawPiece3D(ctx, pal, piece, proj, isSelected, isHovered, extraCoords, alpha, isCapturable = false, isHoveredCap = false) {
     const s = proj.persp * this.zoom;
     const x = proj.sx;
     const y = proj.sy;
@@ -876,6 +975,17 @@ export class Polytope128Renderer {
     ctx.ellipse(x, y + 2.5 * s, 12.5 * s, 4.8 * s, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    if (extraCoords.length > 0 && !isSelected && !isCapturable) {
+      ctx.save();
+      ctx.strokeStyle = pal.brass;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.ellipse(x, y + 1.5 * s, 15 * s, 6.4 * s, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (isSelected || isHovered) {
       ctx.strokeStyle = isSelected ? pal.cobalt : pal.brass;
       ctx.lineWidth = isSelected ? 2.3 : 1.6;
@@ -884,10 +994,44 @@ export class Polytope128Renderer {
       ctx.stroke();
     }
 
+    if (isCapturable) {
+      if (isHoveredCap) {
+        ctx.fillStyle = 'rgba(217, 77, 58, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(x, y + 1.2 * s, 19.5 * s, 8.8 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = pal.crimson;
+      ctx.lineWidth = isHoveredCap ? 3 : 2.2;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 1.2 * s, 18.2 * s, 8.0 * s, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     const sprite = getPieceSprite(piece.color, piece.kind);
     const size = 40 * s;
     if (sprite) {
       ctx.drawImage(sprite, x - size * 0.5, y - size * 0.875, size, size);
+    }
+
+    if (isCapturable) {
+      const bx0 = x - 16 * s;
+      const bx1 = x + 16 * s;
+      const by0 = y - 34 * s;
+      const by1 = y + 3 * s;
+      const bl = 6.5 * s;
+      ctx.strokeStyle = pal.crimson;
+      ctx.lineWidth = isHoveredCap ? 2.6 : 1.8;
+      ctx.beginPath();
+      // Top-left
+      ctx.moveTo(bx0, by0 + bl); ctx.lineTo(bx0, by0); ctx.lineTo(bx0 + bl, by0);
+      // Top-right
+      ctx.moveTo(bx1 - bl, by0); ctx.lineTo(bx1, by0); ctx.lineTo(bx1, by0 + bl);
+      // Bottom-left
+      ctx.moveTo(bx0, by1 - bl); ctx.lineTo(bx0, by1); ctx.lineTo(bx0 + bl, by1);
+      // Bottom-right
+      ctx.moveTo(bx1 - bl, by1); ctx.lineTo(bx1, by1); ctx.lineTo(bx1, by1 - bl);
+      ctx.stroke();
     }
 
     // Compact badge if piece also sits off-zero on OTHER higher dimensions (e.g. +d₄₂:+2)
@@ -958,17 +1102,28 @@ export class Polytope128Renderer {
   drawHoveredPreview(ctx, pal, move, state, focusAxis, pieceOffset) {
     const [fx, fz] = pieceOffset.get(move.pieceId) || [0, 0];
     const a = this.projectFloorPoint(move.fromPos[0], move.fromPos[1], move.fromPos[focusAxis], fx, fz);
-    const b = this.projectFloorPoint(move.toPos[0], move.toPos[1], move.toPos[focusAxis]);
+    let b = this.projectFloorPoint(move.toPos[0], move.toPos[1], move.toPos[focusAxis]);
+    let bTargetOffsetY = 0;
+    if (move.captureId) {
+      const capPiece = state.pieces.find((p) => p.id === move.captureId);
+      if (capPiece) {
+        const [cx, cz] = pieceOffset.get(capPiece.id) || [0, 0];
+        b = this.projectFloorPoint(capPiece.pos[0], capPiece.pos[1], capPiece.pos[focusAxis], cx, cz);
+        bTargetOffsetY = 12 * b.persp;
+      }
+    }
 
-    const mx = (a.sx + b.sx) / 2;
-    const my = Math.min(a.sy, b.sy) - Math.max(22, Math.hypot(b.sx - a.sx, b.sy - a.sy) * 0.2);
+    const bx = b.sx;
+    const by = b.sy - bTargetOffsetY;
+    const mx = (a.sx + bx) / 2;
+    const my = Math.min(a.sy, by) - Math.max(22, Math.hypot(bx - a.sx, by - a.sy) * 0.2);
     ctx.save();
-    ctx.strokeStyle = move.isFork ? pal.brass : move.isHigherD ? pal.cobalt : pal.pine;
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = move.captureId ? pal.crimson : (move.isFork ? pal.brass : move.isHigherD ? pal.cobalt : pal.pine);
+    ctx.lineWidth = move.captureId ? 2.8 : 2.4;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(a.sx, a.sy - 10 * a.persp);
-    ctx.quadraticCurveTo(mx, my, b.sx, b.sy);
+    ctx.quadraticCurveTo(mx, my, bx, by);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();

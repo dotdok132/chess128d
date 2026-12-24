@@ -202,4 +202,58 @@ test('chooseBestMove128 finds valid move rapidly for classic and etude positions
   assert.ok(posEquals(r2.move.toPos, r2.move.toPos));
 });
 
+test('Classic and higher-D captures (Pawn, Knight, Bishop, Queen) remove enemy pieces cleanly', () => {
+  // 1. Classic pawn capture: 1. e4 d5 2. exd5
+  let s = createClassic128State();
+  const e4 = getPieceLegalMoves(s, 'wP4', null).find((m) => m.toPos[0] === 4 && m.toPos[1] === 3);
+  assert.ok(e4, 'Expected 1. e4');
+  s = applyMove128(s, e4, { recordHistory: true });
+  const d5 = getPieceLegalMoves(s, 'bP3', null).find((m) => m.toPos[0] === 3 && m.toPos[1] === 4);
+  assert.ok(d5, 'Expected 1... d5');
+  s = applyMove128(s, d5, { recordHistory: true });
+  const exd5 = getPieceLegalMoves(s, 'wP4', null).find((m) => m.toPos[0] === 3 && m.toPos[1] === 4);
+  assert.ok(exd5, 'Expected 2. exd5');
+  assert.equal(exd5.captureId, 'bP3');
+  s = applyMove128(s, exd5, { recordHistory: true });
+  assert.equal(s.pieces.some((p) => p.id === 'bP3'), false, 'Captured pawn bP3 must be removed');
+  assert.ok(s.captured.some((c) => c.id === 'bP3'), 'Captured pawn bP3 must be recorded in captured[]');
+
+  // 2. Knight, Bishop, Queen, and higher-D (d3=+1) captures
+  const cs = {
+    turn: 'w', ply: 0, preset: 'custom', halfMoveClock: 0, positionCounts: {},
+    pieces: [
+      { id: 'wK', color: 'w', kind: 'K', pos: makePos({ 0: 4, 1: 0 }), moved: true },
+      { id: 'bK', color: 'b', kind: 'K', pos: makePos({ 0: 7, 1: 7 }), moved: true },
+      { id: 'wN', color: 'w', kind: 'N', pos: makePos({ 0: 3, 1: 3 }), moved: true },
+      { id: 'bN_hi', color: 'b', kind: 'N', pos: makePos({ 0: 3, 1: 5, 2: 1 }), moved: true },
+      { id: 'wB', color: 'w', kind: 'B', pos: makePos({ 0: 0, 1: 0 }), moved: true },
+      { id: 'bR_diag', color: 'b', kind: 'R', pos: makePos({ 0: 2, 1: 2 }), moved: true },
+      { id: 'wQ', color: 'w', kind: 'Q', pos: makePos({ 0: 5, 1: 1 }), moved: true },
+      { id: 'bQ_hi', color: 'b', kind: 'Q', pos: makePos({ 0: 5, 1: 1, 2: 2 }), moved: true },
+    ],
+    captured: [], history: [], lastMove: null,
+  };
+
+  // Knight higher-D capture on d3=+1
+  const nCap = getPieceLegalMoves(cs, 'wN', 2).find((m) => m.captureId === 'bN_hi');
+  assert.ok(nCap, 'Knight should legally capture bN_hi on d3=+1');
+  const afterN = applyMove128(cs, nCap);
+  assert.equal(afterN.pieces.some((p) => p.id === 'bN_hi'), false);
+  assert.ok(afterN.captured.some((c) => c.id === 'bN_hi'));
+
+  // Bishop diagonal capture
+  const bCap = getPieceLegalMoves(cs, 'wB', 2).find((m) => m.captureId === 'bR_diag');
+  assert.ok(bCap, 'Bishop should legally capture bR_diag on c3');
+  const afterB = applyMove128(cs, bCap);
+  assert.equal(afterB.pieces.some((p) => p.id === 'bR_diag'), false);
+  assert.ok(afterB.captured.some((c) => c.id === 'bR_diag'));
+
+  // Queen higher-D capture along d3 (distance 2, within HIGHER_D_SLIDE_CAP)
+  const qCap = getPieceLegalMoves(cs, 'wQ', 2).find((m) => m.captureId === 'bQ_hi');
+  assert.ok(qCap, 'Queen should legally capture bQ_hi on d3=+2');
+  const afterQ = applyMove128(cs, qCap);
+  assert.equal(afterQ.pieces.some((p) => p.id === 'bQ_hi'), false);
+  assert.ok(afterQ.captured.some((c) => c.id === 'bQ_hi'));
+});
+
 console.log(`\nALL ${passed} TESTS PASSED.`);
