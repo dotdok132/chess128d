@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ru" data-theme="slate">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>128D · ГИПЕРШАХМАТЫ</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-block">
+        <h1 class="brand-title"><span class="brand-num">128D</span> · ГИПЕРШАХМАТЫ</h1>
+        <p class="brand-sub">ПЕРЕСЕКАЮЩИЕСЯ ДОСКИ 8×8 В ℝ¹²⁸ · КРИСТАЛЛ · ПОВОРОТЫ ГИВЕНСА</p>
+      </div>
+
+      <div class="status-block">
+        <div class="turn-readout">
+          <span class="turn-label">ХОД</span>
+          <span id="ply-counter" class="ply-digits" title="Номер полухода">00</span>
+          <span id="turn-badge" class="turn-badge turn-w">БЕЛЫЕ</span>
+        </div>
+        <div id="status-stamp" class="status-stamp" hidden></div>
+        <div id="online-pill" class="online-pill" hidden></div>
+      </div>
+
+      <nav class="toolbar" aria-label="Управление">
+        <button id="btn-online" type="button" class="tool-btn tool-btn-online" command="show-modal" commandfor="online-dialog">ОНЛАЙН</button>
+        <button id="btn-mode" type="button" class="tool-btn">ПРОТИВ ИИ</button>
+        <button id="btn-preset" type="button" class="tool-btn">ПРИМЕР ВИЛКИ</button>
+        <div class="btn-group" role="group" aria-label="Камера">
+          <button id="cam-3d" type="button" class="tool-btn tool-btn-sm is-active">3D</button>
+          <button id="cam-board" type="button" class="tool-btn tool-btn-sm">К ДОСКЕ</button>
+          <button id="cam-petrie" type="button" class="tool-btn tool-btn-sm">ПЕТРИ</button>
+          <button id="cam-top" type="button" class="tool-btn tool-btn-sm">СВЕРХУ</button>
+          <button id="cam-auto" type="button" class="tool-btn tool-btn-sm">АВТО</button>
+        </div>
+        <button id="btn-undo" type="button" class="tool-btn">ОТМЕНА</button>
+        <button id="btn-reset" type="button" class="tool-btn">СНАЧАЛА</button>
+        <button id="btn-theme" type="button" class="tool-btn">БУМАГА</button>
+        <button id="btn-rules" type="button" class="tool-btn tool-btn-accent" command="show-modal" commandfor="rules-dialog">ПРАВИЛА</button>
+      </nav>
+    </header>
+
+    <main class="workspace">
+      <section class="viewport-pane" aria-label="Интерактивный 128-мерный многогранник с досками">
+        <canvas id="polytope-canvas" class="polytope-canvas" aria-label="128-мерная шахматная позиция и открытые доски 8×8"></canvas>
+
+        <div class="viewport-hud-bl">
+          <span class="hud-chip"><strong>ЛКМ:</strong> 3D-вращение</span>
+          <span class="hud-chip"><strong>ПКМ / Shift:</strong> 128D-выворачивание</span>
+          <span class="hud-chip"><strong>Колесо:</strong> зум</span>
+          <span class="hud-chip"><strong>Клик по оси 03–128:</strong> открыть её доску 8×8</span>
+        </div>
+
+        <div id="camera-readout" class="viewport-hud-br">
+          ОТКРЫТА: <strong id="hud-focus-axis">d₃</strong> · АКТИВНО: <strong id="hud-active-count">2</strong>/128 · УГОЛ 128D: <strong id="hud-hyper-angle">0°</strong>
+        </div>
+      </section>
+
+      <aside class="console-pane" aria-label="Пульт 128 досок и инспектор">
+        <!-- Section 1: 128-Dimension Board Selector -->
+        <section class="console-section">
+          <div class="section-head">
+            <h2>ПУЛЬТ 128 ДОСОК</h2>
+            <span id="axis-deck-meta" class="mono-dim">ДОСКА: d₃</span>
+          </div>
+          <div id="axis-grid" class="axis-grid" role="listbox" aria-label="Выбор открытой доски из 128 измерений"></div>
+
+          <div class="deck-controls">
+            <button id="btn-pair-toggle" type="button" class="tool-btn tool-btn-sm">СРЕЗ: d₁ × dₖ</button>
+            <button id="btn-pin-mode" type="button" class="tool-btn tool-btn-sm">+ ЗАКРЕПИТЬ</button>
+          </div>
+
+          <div id="open-boards-chips" class="open-boards-chips" aria-label="Открытые доски"></div>
+
+          <div class="axis-legend">
+            <span><i class="ax-sw sw-base"></i>База d₁–d₂</span>
+            <span><i class="ax-sw sw-active"></i>Есть фигуры</span>
+            <span><i class="ax-sw sw-focus"></i>Открыта</span>
+          </div>
+        </section>
+
+        <!-- Section 2: Piece Inspector & 128D Fork Radar -->
+        <section class="console-section inspector-section">
+          <div class="section-head">
+            <h2>ИНСПЕКТОР &amp; ВИЛКИ</h2>
+            <span id="inspector-meta" class="mono-dim">—</span>
+          </div>
+          <div id="inspector-body" class="inspector-body">
+            <p class="empty-hint">Кликните по любой фигуре. Все её ходы по открытой доске 8×8 подсветятся прямо на клетках.</p>
+          </div>
+          <div id="fork-radar" class="fork-radar"></div>
+        </section>
+
+        <!-- Section 3: Move Protocol & Telemetry -->
+        <section class="console-section log-section">
+          <div class="section-head">
+            <h2>ПРОТОКОЛ 128D</h2>
+            <span id="ai-telemetry" class="mono-dim">ГОТОВ</span>
+          </div>
+          <div id="captured-strip" class="captured-strip" aria-label="Взятые фигуры"></div>
+          <ol id="move-log" class="move-log"></ol>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Native Modal Dialog: Rules Reference -->
+  <dialog id="rules-dialog" class="rules-dialog" aria-labelledby="rules-title">
+    <div class="rules-inner">
+      <div class="rules-head">
+        <div>
+          <h1 id="rules-title" class="rules-title">ПРАВИЛА 128D · ГИПЕРШАХМАТ</h1>
+          <p class="rules-sub">Классические шахматы, расширенные на пространство ℤ¹²⁸ с открываемыми досками 8×8</p>
+        </div>
+        <form method="dialog">
+          <button type="submit" value="close" class="tool-btn" autofocus>ЗАКРЫТЬ [ESC]</button>
+        </form>
+      </div>
+
+      <div class="rules-grid">
+        <div class="rules-col">
+          <h3>ОТКРЫТЫЕ ДОСКИ 8×8</h3>
+          <p>У каждой фигуры точный 128-мерный вектор <code>Int8Array(128)</code>:</p>
+          <ul>
+            <li><strong>База (d₁ × d₂):</strong> классическая доска <code>a1–h8</code>.</li>
+            <li><strong>Любая ось d₃..d₁₂₈:</strong> клик по её номеру справа открывает <strong>полноразмерную шахматную доску 8×8</strong> (<code>−3..+4</code>), пересекающую базовую плиту по линии <code>0</code>.</li>
+            <li>Можно включить <strong>«+ ЗАКРЕПИТЬ»</strong> (или Shift+клик) и держать открытыми до <strong>3 досок одновременно</strong>, плюс менять срез <code>d₁ × dₖ</code> / <code>d₂ × dₖ</code>.</li>
+          </ul>
+        </div>
+
+        <div class="rules-col">
+          <h3>ГЕОМЕТРИЯ ФИГУР В 128D</h3>
+          <ul>
+            <li><strong>Ладья (Л):</strong> луч вдоль любой <strong>1 оси</strong>.</li>
+            <li><strong>Слон (С):</strong> диагональ по любым <strong>2 осям</strong>.</li>
+            <li><strong>Ферзь (Ф):</strong> луч одновременно по <strong>1, 2, 3… любым осям</strong> с равным шагом.</li>
+            <li><strong>Конь (К):</strong> прыжок <code>±2</code> по одной оси и <code>±1</code> по любой другой — <strong>до 32 512 ходов</strong>!</li>
+            <li><strong>Король (Кр):</strong> шаг <code>±1</code> по 1 или 2 осям.</li>
+            <li><strong>Пешка (п):</strong> шаг вперёд по <code>d₂</code>; взятие по диагонали <code>(+1 по d₂, ±1 по любой оси)</code>.</li>
+          </ul>
+        </div>
+
+        <div class="rules-col">
+          <h3>КАМЕРА, ВИЛКИ И МАТ</h3>
+          <ul>
+            <li><strong>ЛКМ + тянуть:</strong> 3D-вращение сцены со всеми открытыми досками.</li>
+            <li><strong>Кнопка «К ДОСКЕ»:</strong> поворачивает камеру лицом прямо к открытой доске <code>dₖ</code>.</li>
+            <li><strong>ПКМ или Shift + тянуть:</strong> 128D-поворот Гивенса в старших измерениях.</li>
+            <li><strong>Золотые клетки (×2 / ×3):</strong> 128D-вилка — с этой клетки фигура одновременно бьёт 2+ фигуры врага.</li>
+            <li><strong>Правило мата:</strong> под <strong>ШАХОМ</strong> король обязан уходить только внутри уже открытых партией осей (нельзя сбежать в пустую новую ось).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Online Multiplayer Lobby -->
+  <dialog id="online-dialog" class="rules-dialog online-dialog" aria-labelledby="online-title">
+    <div class="rules-inner">
+      <div class="rules-head">
+        <div>
+          <h1 id="online-title" class="rules-title">ОНЛАЙН · 128D КОМНАТА</h1>
+          <p id="online-transport-sub" class="rules-sub">Автовыбор транспорта: локальный SSE-сервер или P2P WebRTC (GitHub Pages)</p>
+        </div>
+        <form method="dialog">
+          <button type="submit" value="close" class="tool-btn" autofocus>ЗАКРЫТЬ [ESC]</button>
+        </form>
+      </div>
+
+      <div id="online-error" class="online-error" hidden></div>
+
+      <!-- Lobby view (when not in a room) -->
+      <div id="online-lobby" class="online-lobby-grid">
+        <div class="online-panel">
+          <h3>СОЗДАТЬ КОМНАТУ</h3>
+          <label class="field-row">
+            <span>ВАША СТОРОНА</span>
+            <select id="online-color-pref" class="field-input">
+              <option value="w">Белые</option>
+              <option value="b">Чёрные</option>
+              <option value="random">Случайно</option>
+            </select>
+          </label>
+          <label class="field-row">
+            <span>РАССТАНОВКА</span>
+            <select id="online-preset" class="field-input">
+              <option value="classic">Классика (32 фигуры)</option>
+              <option value="etude">Пример вилки (d₄₂)</option>
+            </select>
+          </label>
+          <button id="btn-online-create" type="button" class="tool-btn tool-btn-online field-submit">СОЗДАТЬ КОМНАТУ</button>
+        </div>
+
+        <div class="online-panel">
+          <h3>ВОЙТИ ПО КОДУ</h3>
+          <label class="field-row">
+            <span>КОД КОМНАТЫ</span>
+            <input id="online-join-code" class="field-input code-input" type="text" maxlength="4" placeholder="K7M2" autocomplete="off" spellcheck="false">
+          </label>
+          <p class="online-note">Если оба места уже заняты, вы войдёте как наблюдатель. При обновлении страницы (F5) ваше место сохраняется.</p>
+          <button id="btn-online-join" type="button" class="tool-btn field-submit">ВОЙТИ</button>
+        </div>
+      </div>
+
+      <!-- Active room view -->
+      <div id="online-active" class="online-active" hidden>
+        <div class="room-summary-row">
+          <div>
+            <div class="mono-dim">КОД КОМНАТЫ</div>
+            <div id="room-code-display" class="room-code-big">----</div>
+          </div>
+          <div class="room-badges">
+            <div class="room-kv">ВЫ: <strong id="room-role-display">—</strong></div>
+            <div class="room-kv">БЕЛЫЕ: <strong id="room-seat-w">—</strong></div>
+            <div class="room-kv">ЧЁРНЫЕ: <strong id="room-seat-b">—</strong></div>
+            <div class="room-kv">ЗРИТЕЛИ: <strong id="room-spectators">0</strong></div>
+          </div>
+        </div>
+
+        <div class="share-block">
+          <div class="mono-dim">ССЫЛКА ДЛЯ ДРУГА (ТЕКУЩИЙ АДРЕС / ТУННЕЛЬ)</div>
+          <div class="share-row">
+            <input id="room-share-url" class="field-input" type="text" readonly>
+            <button id="btn-copy-link" type="button" class="tool-btn">КОПИРОВАТЬ ССЫЛКУ</button>
+          </div>
+        </div>
+
+        <div id="room-lan-block" class="share-block" hidden>
+          <div class="mono-dim">АДРЕС В ЛОКАЛЬНОЙ СЕТИ (LAN)</div>
+          <div class="share-row">
+            <input id="room-lan-url" class="field-input" type="text" readonly>
+            <button id="btn-copy-lan" type="button" class="tool-btn">КОПИРОВАТЬ LAN</button>
+          </div>
+        </div>
+
+        <div class="room-actions">
+          <button id="btn-online-reset-classic" type="button" class="tool-btn">НОВАЯ: КЛАССИКА</button>
+          <button id="btn-online-reset-etude" type="button" class="tool-btn">НОВАЯ: ВИЛКА d₄₂</button>
+          <button id="btn-online-leave" type="button" class="tool-btn tool-btn-danger">ВЫЙТИ ИЗ КОМНАТЫ</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
