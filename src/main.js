@@ -32,8 +32,7 @@ const ui = {
   hoveredMove: null,
   focusAxis: 2,
   openAxes: [2],
-  pairedWith: 0,
-  pinMode: false,
+  isolatedFloor: null, // null = show all relevant floors, or integer -3..+4 to isolate one floor
   legalMovesForSelected: [],
   gameStatus: { status: 'playing', winner: null, inCheck: false, attackers: [] },
   online: {
@@ -63,10 +62,9 @@ const elBtnPreset = document.getElementById('btn-preset');
 const elBtnUndo = document.getElementById('btn-undo');
 const elBtnReset = document.getElementById('btn-reset');
 const elBtnTheme = document.getElementById('btn-theme');
-const elBtnPairToggle = document.getElementById('btn-pair-toggle');
-const elBtnPinMode = document.getElementById('btn-pin-mode');
 const elBtnDragMode = document.getElementById('btn-drag-mode');
-const elOpenChips = document.getElementById('open-boards-chips');
+const elFloorElevator = document.getElementById('floor-elevator');
+const elFloorGapSlider = document.getElementById('floor-gap-slider');
 const elHudFocus = document.getElementById('hud-focus-axis');
 const elHudActive = document.getElementById('hud-active-count');
 const elHudHyper = document.getElementById('hud-hyper-angle');
@@ -105,9 +103,8 @@ const elBtnOnlineLeave = document.getElementById('btn-online-leave');
 
 const camButtons = {
   '3d': document.getElementById('cam-3d'),
-  board: document.getElementById('cam-board'),
-  petrie: document.getElementById('cam-petrie'),
   top: document.getElementById('cam-top'),
+  side: document.getElementById('cam-side'),
   auto: document.getElementById('cam-auto'),
 };
 
@@ -168,6 +165,9 @@ const renderer = new Polytope128Renderer(document.getElementById('polytope-canva
   onHyperAngle(deg) {
     elHudHyper.textContent = `${deg}°`;
   },
+  onGapChange(gap) {
+    if (elFloorGapSlider) elFloorGapSlider.value = gap.toFixed(2);
+  },
   onAutoRotateOff() {
     camButtons.auto.classList.remove('is-active');
   },
@@ -181,8 +181,7 @@ function pushSnapshot() {
     hoveredMove: ui.hoveredMove,
     hoveredPieceId: ui.hoveredPieceId,
     focusAxis: ui.focusAxis,
-    openAxes: ui.openAxes,
-    pairedWith: ui.pairedWith,
+    isolatedFloor: ui.isolatedFloor,
     checkAttackers: ui.gameStatus.inCheck ? ui.gameStatus.attackers : [],
   });
 }
@@ -192,41 +191,62 @@ function refreshSelectedMoves() {
     ui.legalMovesForSelected = [];
     return;
   }
-  // Pass ALL open/pinned dimension boards so every pinned 8×8 board shows live legal moves!
-  ui.legalMovesForSelected = getPieceLegalMoves(ui.state, ui.selectedPieceId, ui.openAxes, { computeForks: true });
+  ui.legalMovesForSelected = getPieceLegalMoves(ui.state, ui.selectedPieceId, ui.focusAxis, { computeForks: true });
 }
 
-function openDimensionBoard(axis, shouldPin = false) {
+function openDimensionBoard(axis) {
   if (axis < 2 || axis >= DIMS) return;
-  if (shouldPin) {
-    if (!ui.openAxes.includes(axis)) {
-      if (ui.openAxes.length >= 3) ui.openAxes.pop();
-      ui.openAxes.unshift(axis);
-    }
-  } else {
-    ui.openAxes = [axis, ...ui.openAxes.filter((a) => a !== axis)].slice(0, 3);
-    if (!ui.pinMode) ui.openAxes = [axis];
-  }
   ui.focusAxis = axis;
+  ui.openAxes = [axis];
+  ui.isolatedFloor = null;
   refreshSelectedMoves();
   syncUI();
 }
 
-function closeDimensionBoard(axis) {
-  ui.openAxes = ui.openAxes.filter((a) => a !== axis);
-  if (ui.openAxes.length === 0) ui.openAxes = [2];
-  ui.focusAxis = ui.openAxes[0];
-  refreshSelectedMoves();
-  syncUI();
+function renderFloorElevator() {
+  if (!elFloorElevator) return;
+  elFloorElevator.innerHTML = '';
+
+  const occFloors = new Set(ui.state.pieces.map((p) => p.pos[ui.focusAxis]));
+  const moveFloors = new Set(ui.legalMovesForSelected.map((m) => m.toPos[ui.focusAxis]));
+  const forkFloors = new Set(ui.legalMovesForSelected.filter((m) => m.isFork).map((m) => m.toPos[ui.focusAxis]));
+
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = `floor-btn ${ui.isolatedFloor === null ? 'is-active' : ''}`;
+  allBtn.textContent = 'ВСЕ';
+  allBtn.addEventListener('click', () => {
+    ui.isolatedFloor = null;
+    syncUI();
+  });
+  elFloorElevator.appendChild(allBtn);
+
+  for (let v = 4; v >= -3; v--) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const isBase = v === 0;
+    const isActive = ui.isolatedFloor === v;
+    btn.className = `floor-btn${isBase ? ' is-base' : ''}${isActive ? ' is-active' : ''}`;
+    const label = v > 0 ? `+${v}` : String(v);
+    const dots = [];
+    if (occFloors.has(v)) dots.push('<i class="fdot fdot-occ"></i>');
+    if (forkFloors.has(v)) dots.push('<i class="fdot fdot-fork"></i>');
+    else if (moveFloors.has(v)) dots.push('<i class="fdot fdot-move"></i>');
+    btn.innerHTML = `<span>${label}</span><span class="floor-dots">${dots.join('')}</span>`;
+    btn.title = `Этаж ${axisLabel(ui.focusAxis)} = ${label} (клик — изолировать)`;
+    btn.addEventListener('click', () => {
+      ui.isolatedFloor = ui.isolatedFloor === v ? null : v;
+      syncUI();
+    });
+    elFloorElevator.appendChild(btn);
+  }
 }
 
 function renderAxisDeck() {
   const active = new Set(getActiveAxes(ui.state));
   elHudActive.textContent = String(active.size);
   elHudFocus.textContent = axisLabel(ui.focusAxis);
-  elAxisMeta.textContent = `ДОСКА: ${axisLabel(ui.focusAxis)}`;
-  elBtnPairToggle.textContent = ui.pairedWith === 0 ? 'СРЕЗ: d₁ × dₖ' : 'СРЕЗ: d₂ × dₖ';
-  elBtnPinMode.classList.toggle('is-active', ui.pinMode);
+  elAxisMeta.textContent = `ОСЬ: ${axisLabel(ui.focusAxis)}`;
 
   if (elAxisGrid.childElementCount === 0) {
     for (let i = 0; i < DIMS; i++) {
@@ -237,14 +257,10 @@ function renderAxisDeck() {
       btn.textContent = String(i + 1).padStart(2, '0');
       btn.title = i < 2
         ? `Базовая ось ${axisLabel(i)}`
-        : `Открыть доску 8×8 для оси ${axisLabel(i)} (Shift+клик — закрепить рядом)`;
-      btn.addEventListener('click', (e) => {
-        if (i < 2) {
-          ui.pairedWith = i;
-          syncUI();
-          return;
-        }
-        openDimensionBoard(i, ui.pinMode || e.shiftKey);
+        : `Показать этажи 8×8 по оси ${axisLabel(i)}`;
+      btn.addEventListener('click', () => {
+        if (i < 2) return;
+        openDimensionBoard(i);
       });
       elAxisGrid.appendChild(btn);
     }
@@ -254,27 +270,7 @@ function renderAxisDeck() {
     const idx = Number(btn.dataset.axis);
     btn.classList.toggle('is-base', idx < 2);
     btn.classList.toggle('is-active', idx >= 2 && active.has(idx));
-    btn.classList.toggle('is-pinned', idx >= 2 && ui.openAxes.includes(idx) && idx !== ui.focusAxis);
     btn.classList.toggle('is-focus', idx === ui.focusAxis);
-  }
-
-  elOpenChips.innerHTML = '';
-  const baseChip = document.createElement('span');
-  baseChip.className = 'board-chip is-base';
-  baseChip.textContent = 'База d₁×d₂';
-  elOpenChips.appendChild(baseChip);
-
-  for (const ax of ui.openAxes) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = `board-chip ${ax === ui.focusAxis ? 'is-focus' : ''}`;
-    chip.title = ui.openAxes.length > 1 ? `Закрыть доску ${axisLabel(ax)}` : `Открытая доска ${axisLabel(ax)}`;
-    chip.textContent = `Доска ${axisLabel(ax)}${ui.openAxes.length > 1 ? ' ×' : ''}`;
-    chip.addEventListener('click', () => {
-      if (ui.openAxes.length > 1) closeDimensionBoard(ax);
-      else renderer.setCameraPreset('board', ui.pairedWith);
-    });
-    elOpenChips.appendChild(chip);
   }
 }
 
@@ -466,6 +462,7 @@ function updateHeaderAndLog() {
 
 function syncUI() {
   renderAxisDeck();
+  renderFloorElevator();
   renderInspector();
   updateHeaderAndLog();
   pushSnapshot();
@@ -616,16 +613,16 @@ function loadPreset(preset) {
     ui.state = createForkEtude128State();
     ui.focusAxis = 41;
     ui.openAxes = [41];
-    ui.pairedWith = 1;
+    ui.isolatedFloor = null;
     ui.selectedPieceId = 'wN';
-    renderer.setCameraPreset('3d', 1);
+    renderer.setCameraPreset('3d');
   } else {
     ui.state = createClassic128State();
     ui.focusAxis = 2;
     ui.openAxes = [2];
-    ui.pairedWith = 0;
+    ui.isolatedFloor = null;
     ui.selectedPieceId = null;
-    renderer.setCameraPreset('3d', 0);
+    renderer.setCameraPreset('3d');
   }
   ui.undoStack = [];
   ui.hoveredMove = null;
@@ -680,7 +677,7 @@ function applyRoomPayload(room, fromSelfAction = false) {
     if (room.preset === 'etude' && incoming.ply === 0) {
       ui.focusAxis = 41;
       ui.openAxes = [41];
-      ui.pairedWith = 1;
+      ui.isolatedFloor = null;
     }
 
     elAiTelemetry.textContent = ui.online.role === ui.state.turn ? 'ВАШ ХОД' : 'ХОД СОПЕРНИКА';
@@ -934,15 +931,11 @@ elBtnTheme.addEventListener('click', () => {
   elBtnTheme.textContent = next === 'paper' ? 'ГРИФЕЛЬ' : 'БУМАГА';
 });
 
-elBtnPairToggle.addEventListener('click', () => {
-  ui.pairedWith = ui.pairedWith === 0 ? 1 : 0;
-  syncUI();
-});
-
-elBtnPinMode.addEventListener('click', () => {
-  ui.pinMode = !ui.pinMode;
-  renderAxisDeck();
-});
+if (elFloorGapSlider) {
+  elFloorGapSlider.addEventListener('input', () => {
+    renderer.setFloorGap(elFloorGapSlider.value);
+  });
+}
 
 if (elBtnDragMode) {
   elBtnDragMode.addEventListener('click', () => {
@@ -954,10 +947,11 @@ if (elBtnDragMode) {
 }
 
 for (const [name, btn] of Object.entries(camButtons)) {
+  if (!btn) continue;
   btn.addEventListener('click', () => {
-    for (const b of Object.values(camButtons)) b.classList.remove('is-active');
+    for (const b of Object.values(camButtons)) b?.classList.remove('is-active');
     btn.classList.add('is-active');
-    renderer.setCameraPreset(name, ui.pairedWith);
+    renderer.setCameraPreset(name);
     elHudHyper.textContent = `${renderer.hyperAngleDeg}°`;
   });
 }

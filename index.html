@@ -30,9 +30,8 @@
         <button id="btn-preset" type="button" class="tool-btn">ПРИМЕР ВИЛКИ</button>
         <div class="btn-group" role="group" aria-label="Камера">
           <button id="cam-3d" type="button" class="tool-btn tool-btn-sm is-active">3D</button>
-          <button id="cam-board" type="button" class="tool-btn tool-btn-sm">К ДОСКЕ</button>
-          <button id="cam-petrie" type="button" class="tool-btn tool-btn-sm">ПЕТРИ</button>
-          <button id="cam-top" type="button" class="tool-btn tool-btn-sm">СВЕРХУ</button>
+          <button id="cam-top" type="button" class="tool-btn tool-btn-sm">2D</button>
+          <button id="cam-side" type="button" class="tool-btn tool-btn-sm">СБОКУ</button>
           <button id="cam-auto" type="button" class="tool-btn tool-btn-sm">АВТО</button>
         </div>
         <button id="btn-undo" type="button" class="tool-btn">ОТМЕНА</button>
@@ -44,7 +43,10 @@
 
     <main class="workspace">
       <section class="viewport-pane" aria-label="Интерактивный 128-мерный многогранник с досками">
-        <canvas id="polytope-canvas" class="polytope-canvas" aria-label="128-мерная шахматная позиция и открытые доски 8×8"></canvas>
+        <canvas id="polytope-canvas" class="polytope-canvas" aria-label="128-мерная шахматная позиция в этажах 8×8"></canvas>
+
+        <!-- Vertical Floor Elevator (+4 .. -3) -->
+        <div id="floor-elevator" class="floor-elevator" aria-label="Этажи текущего измерения"></div>
 
         <div class="viewport-hud-bl">
           <button id="btn-drag-mode" type="button" class="hud-toggle">ТЯГА: 3D</button>
@@ -59,25 +61,23 @@
       </section>
 
       <aside class="console-pane" aria-label="Пульт 128 досок и инспектор">
-        <!-- Section 1: 128-Dimension Board Selector -->
+        <!-- Section 1: 128-Dimension Selector -->
         <section class="console-section">
           <div class="section-head">
-            <h2>ПУЛЬТ 128 ДОСОК</h2>
-            <span id="axis-deck-meta" class="mono-dim">ДОСКА: d₃</span>
+            <h2>ПУЛЬТ 128 ИЗМЕРЕНИЙ</h2>
+            <span id="axis-deck-meta" class="mono-dim">ОСЬ: d₃</span>
           </div>
-          <div id="axis-grid" class="axis-grid" role="listbox" aria-label="Выбор открытой доски из 128 измерений"></div>
+          <div id="axis-grid" class="axis-grid" role="listbox" aria-label="Выбор измерения из 128"></div>
 
-          <div class="deck-controls">
-            <button id="btn-pair-toggle" type="button" class="tool-btn tool-btn-sm">СРЕЗ: d₁ × dₖ</button>
-            <button id="btn-pin-mode" type="button" class="tool-btn tool-btn-sm">+ ЗАКРЕПИТЬ</button>
-          </div>
-
-          <div id="open-boards-chips" class="open-boards-chips" aria-label="Открытые доски"></div>
+          <label class="gap-row" for="floor-gap-slider">
+            <span>ЗАЗОР ЭТАЖЕЙ</span>
+            <input id="floor-gap-slider" type="range" min="1.4" max="4.2" step="0.05" value="2.65">
+          </label>
 
           <div class="axis-legend">
             <span><i class="ax-sw sw-base"></i>База d₁–d₂</span>
             <span><i class="ax-sw sw-active"></i>Есть фигуры</span>
-            <span><i class="ax-sw sw-focus"></i>Открыта</span>
+            <span><i class="ax-sw sw-focus"></i>Показано</span>
           </div>
         </section>
 
@@ -121,12 +121,12 @@
 
       <div class="rules-grid">
         <div class="rules-col">
-          <h3>ОТКРЫТЫЕ ДОСКИ 8×8</h3>
+          <h3>ЭТАЖИ 8×8</h3>
           <p>У каждой фигуры точный 128-мерный вектор <code>Int8Array(128)</code>:</p>
           <ul>
-            <li><strong>База (d₁ × d₂):</strong> классическая доска <code>a1–h8</code>.</li>
-            <li><strong>Любая ось d₃..d₁₂₈:</strong> клик по её номеру справа открывает <strong>полноразмерную шахматную доску 8×8</strong> (<code>−3..+4</code>), пересекающую базовую плиту по линии <code>0</code>.</li>
-            <li>Можно включить <strong>«+ ЗАКРЕПИТЬ»</strong> (или Shift+клик) и держать открытыми до <strong>3 досок одновременно</strong>, плюс менять срез <code>d₁ × dₖ</code> / <code>d₂ × dₖ</code>.</li>
+            <li><strong>База (0):</strong> классическая доска <code>a1–h8</code>.</li>
+            <li><strong>Любая ось d₃..d₁₂₈:</strong> клик по её номеру справа показывает <strong>параллельные горизонтальные этажи 8×8</strong> (<code>−3..+4</code>) друг над другом с чётким зазором.</li>
+            <li><strong>Лифт слева (ВСЕ / +4..−3):</strong> изолирует любой один этаж и приглушает остальные — идеально в сочетании с видом <strong>2D</strong>.</li>
           </ul>
         </div>
 
