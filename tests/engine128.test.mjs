@@ -62,24 +62,87 @@ test('createForkEtude128State demonstrates TRIPLE royal 128D Knight fork from d4
   console.log('INFO  Etude notation:', after.history[0]);
 });
 
-test('128D Rook, Bishop, 3-axis Queen, and Pawn cross-dimensional attack & blocking', () => {
+test('128D Rook, Bishop, 2-axis Queen, and Pawn cross-dimensional attack & blocking', () => {
   const wR = { id: 'wR', color: 'w', kind: 'R', pos: makePos({ 0: 0, 1: 0, 99: 0 }) };
   const blocker = { id: 'wP', color: 'w', kind: 'P', pos: makePos({ 0: 0, 1: 0, 99: 1 }) };
   const bK = { id: 'bK', color: 'b', kind: 'K', pos: makePos({ 0: 0, 1: 0, 99: 3 }) };
-  assert.equal(canAttack128(wR, bK.pos, [wR, bK]), true);
-  assert.equal(canAttack128(wR, bK.pos, [wR, blocker, bK]), false);
+  const bK2 = { id: 'bK2', color: 'b', kind: 'K', pos: makePos({ 0: 0, 1: 0, 99: 2 }) };
+  assert.equal(canAttack128(wR, bK2.pos, [wR, bK2]), true);
+  assert.equal(canAttack128(wR, bK2.pos, [wR, blocker, bK2]), false);
+  // >2 step slide along higher axis is capped
+  assert.equal(canAttack128(wR, bK.pos, [wR, bK]), false);
 
   const wB = { id: 'wB', color: 'w', kind: 'B', pos: makePos({ 0: 2, 1: 2, 77: 0 }) };
   const bT = { id: 'bT', color: 'b', kind: 'Q', pos: makePos({ 0: 5, 1: 2, 77: 3 }) };
-  assert.equal(canAttack128(wB, bT.pos, [wB, bT]), true);
+  const bT2 = { id: 'bT2', color: 'b', kind: 'Q', pos: makePos({ 0: 4, 1: 2, 77: 2 }) };
+  assert.equal(canAttack128(wB, bT2.pos, [wB, bT2]), true);
+  assert.equal(canAttack128(wB, bT.pos, [wB, bT]), false);
 
   const wQ = { id: 'wQ', color: 'w', kind: 'Q', pos: makePos({ 0: 1, 1: 1, 10: 0 }) };
-  const bQ = { id: 'bQ', color: 'b', kind: 'Q', pos: makePos({ 0: 3, 1: 3, 10: 2 }) };
-  assert.equal(canAttack128(wQ, bQ.pos, [wQ, bQ]), true);
+  const bQnear = { id: 'bQ', color: 'b', kind: 'Q', pos: makePos({ 0: 3, 1: 1, 10: 2 }) };
+  assert.equal(canAttack128(wQ, bQnear.pos, [wQ, bQnear]), true);
+  // 3-axis Queen teleport or >2 step slide on higher axis must be blocked (balance rule!)
+  const bQ3axis = { id: 'bQ3', color: 'b', kind: 'Q', pos: makePos({ 0: 3, 1: 3, 10: 2 }) };
+  assert.equal(canAttack128(wQ, bQ3axis.pos, [wQ, bQ3axis]), false);
+  const bQfar = { id: 'bQf', color: 'b', kind: 'Q', pos: makePos({ 0: 1, 1: 1, 10: 3 }) };
+  assert.equal(canAttack128(wQ, bQfar.pos, [wQ, bQfar]), false);
 
   const wP = { id: 'wP', color: 'w', kind: 'P', pos: makePos({ 0: 4, 1: 3, 50: 0 }) };
   const bP = { id: 'bP', color: 'b', kind: 'P', pos: makePos({ 0: 4, 1: 4, 50: 1 }) };
   assert.equal(canAttack128(wP, bP.pos, [wP, bP]), true);
+});
+
+test('Castling O-O & O-O-O, Pawn higher-D shield, multi-axis array, and threefold draw', () => {
+  // Castling
+  const cs = {
+    turn: 'w', ply: 0, preset: 'custom', halfMoveClock: 0, positionCounts: {},
+    pieces: [
+      { id: 'wK', color: 'w', kind: 'K', pos: makePos({ 0: 4, 1: 0 }), moved: false },
+      { id: 'wR1', color: 'w', kind: 'R', pos: makePos({ 0: 7, 1: 0 }), moved: false },
+      { id: 'wR2', color: 'w', kind: 'R', pos: makePos({ 0: 0, 1: 0 }), moved: false },
+      { id: 'bK', color: 'b', kind: 'K', pos: makePos({ 0: 4, 1: 7 }), moved: false },
+    ],
+    captured: [], history: [], lastMove: null,
+  };
+  const kMoves = getPieceLegalMoves(cs, 'wK', null);
+  const oo = kMoves.find((m) => m.castle === 'O-O');
+  const ooo = kMoves.find((m) => m.castle === 'O-O-O');
+  assert.ok(oo && ooo, 'Expected both O-O and O-O-O to be legal');
+  const afterOO = applyMove128(cs, oo, { recordHistory: true });
+  assert.equal(afterOO.pieces.find((p) => p.id === 'wK').pos[0], 6);
+  assert.equal(afterOO.pieces.find((p) => p.id === 'wR1').pos[0], 5);
+
+  // Pawn higher-D quiet shift into active axis d3 (index 2)
+  const ps = {
+    turn: 'w', ply: 0, preset: 'custom', halfMoveClock: 0, positionCounts: {},
+    pieces: [
+      { id: 'wK', color: 'w', kind: 'K', pos: makePos({ 0: 4, 1: 0 }), moved: true },
+      { id: 'wP', color: 'w', kind: 'P', pos: makePos({ 0: 4, 1: 1 }), moved: false },
+      { id: 'bK', color: 'b', kind: 'K', pos: makePos({ 0: 4, 1: 7, 2: 1 }), moved: true },
+    ],
+    captured: [], history: [], lastMove: null,
+  };
+  const pMoves = getPieceLegalMoves(ps, 'wP', null);
+  assert.ok(pMoves.some((m) => m.toPos[2] === 1 && m.toPos[1] === 1), 'Pawn should step quietly into active higher axis d3');
+
+  // Multi-axis array [2, 16, 41] unlocks moves on ALL pinned axes simultaneously
+  const base = createClassic128State();
+  const nMulti = getPieceLegalMoves(base, 'wN1', [2, 16, 41]);
+  assert.ok(nMulti.some((m) => m.toPos[2] !== 0));
+  assert.ok(nMulti.some((m) => m.toPos[16] !== 0));
+  assert.ok(nMulti.some((m) => m.toPos[41] !== 0));
+
+  // Threefold repetition draw
+  let rep = createClassic128State();
+  for (let i = 0; i < 2; i++) {
+    rep = applyMove128(rep, getPieceLegalMoves(rep, 'wN1', null).find((m) => m.toPos[0] === 2 && m.toPos[1] === 2));
+    rep = applyMove128(rep, getPieceLegalMoves(rep, 'bN1', null).find((m) => m.toPos[0] === 2 && m.toPos[1] === 5));
+    rep = applyMove128(rep, getPieceLegalMoves(rep, 'wN1', null).find((m) => m.toPos[0] === 1 && m.toPos[1] === 0));
+    rep = applyMove128(rep, getPieceLegalMoves(rep, 'bN1', null).find((m) => m.toPos[0] === 1 && m.toPos[1] === 7));
+  }
+  const repStatus = getGameStatus128(rep);
+  assert.equal(repStatus.status, 'draw');
+  assert.equal(repStatus.reason, 'repetition');
 });
 
 test('King under check cannot escape into virgin empty axis d99', () => {

@@ -1,8 +1,11 @@
 // 128D · ГИПЕРШАХМАТЫ — Genuine 128-dimensional sparse chess engine.
 // Every piece occupies an exact coordinate vector Int8Array(128) in Z^128.
-// Zero dependencies. Works identically in Node.js (tests) and browser ES modules.
+// Balanced higher-D rules: sliding pieces cap at |Δ_k| ≤ 2 on higher axes (no Turn-1 Queen flyovers!),
+// Knights keep full 128D (2,1) leaps, Pawns can step ±1 into active higher axes to build 128D shields,
+// plus Castling (O-O / O-O-O), Threefold Repetition, and 50-move draw rules.
 
 export const DIMS = 128;
+export const HIGHER_D_SLIDE_CAP = 2;
 export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
 export const KIND_META = Object.freeze({
@@ -53,58 +56,6 @@ export function posToSparse(pos) {
   return out;
 }
 
-export function serializeState128(state) {
-  return {
-    turn: state.turn,
-    ply: state.ply,
-    preset: state.preset,
-    pieces: state.pieces.map((p) => ({
-      id: p.id,
-      color: p.color,
-      kind: p.kind,
-      pos: posToSparse(p.pos),
-      moved: Boolean(p.moved),
-    })),
-    captured: state.captured.map((c) => ({ ...c })),
-    history: state.history.slice(),
-    lastMove: state.lastMove ? {
-      pieceId: state.lastMove.pieceId,
-      color: state.lastMove.color,
-      kind: state.lastMove.kind,
-      fromPos: posToSparse(state.lastMove.fromPos),
-      toPos: posToSparse(state.lastMove.toPos),
-      captureId: state.lastMove.captureId || null,
-      captureKind: state.lastMove.captureKind || null,
-      axesUsed: state.lastMove.axesUsed ? state.lastMove.axesUsed.slice() : [],
-      isHigherD: Boolean(state.lastMove.isHigherD),
-      promoteTo: state.lastMove.promoteTo || null,
-      givesCheck: Boolean(state.lastMove.givesCheck),
-    } : null,
-  };
-}
-
-export function deserializeState128(raw) {
-  return {
-    turn: raw.turn,
-    ply: raw.ply,
-    preset: raw.preset,
-    pieces: raw.pieces.map((p) => ({
-      id: p.id,
-      color: p.color,
-      kind: p.kind,
-      pos: makePos(p.pos),
-      moved: Boolean(p.moved),
-    })),
-    captured: (raw.captured || []).map((c) => ({ ...c })),
-    history: (raw.history || []).slice(),
-    lastMove: raw.lastMove ? {
-      ...raw.lastMove,
-      fromPos: makePos(raw.lastMove.fromPos),
-      toPos: makePos(raw.lastMove.toPos),
-    } : null,
-  };
-}
-
 export function posEquals(a, b) {
   for (let i = 0; i < DIMS; i++) {
     if (a[i] !== b[i]) return false;
@@ -117,7 +68,6 @@ export function clonePos(pos) {
 }
 
 export function posKey(pos) {
-  // Sparse canonical key — extremely fast for 128D positions
   const parts = [`${pos[0]},${pos[1]}`];
   for (let i = 2; i < DIMS; i++) {
     if (pos[i] !== 0) parts.push(`${i}:${pos[i]}`);
@@ -156,11 +106,22 @@ export function getDiffAxes(a, b) {
   return axes;
 }
 
+// Canonical repetition key: side-to-move + sorted piece descriptors (color, kind, sparse pos, moved-if-K/R)
+export function getPositionKey(state) {
+  const tokens = state.pieces.map((p) => {
+    const mv = (p.kind === 'K' || p.kind === 'R') ? (p.moved ? '1' : '0') : '';
+    return `${p.color}${p.kind}${mv}@${posKey(p.pos)}`;
+  }).sort();
+  return `${state.turn}#${tokens.join(';')}`;
+}
+
 export function cloneState(state) {
   return {
     turn: state.turn,
     ply: state.ply,
     preset: state.preset,
+    halfMoveClock: state.halfMoveClock || 0,
+    positionCounts: state.positionCounts ? { ...state.positionCounts } : {},
     pieces: state.pieces.map((p) => ({
       id: p.id,
       color: p.color,
@@ -176,6 +137,67 @@ export function cloneState(state) {
       toPos: new Int8Array(state.lastMove.toPos),
     } : null,
   };
+}
+
+export function serializeState128(state) {
+  return {
+    turn: state.turn,
+    ply: state.ply,
+    preset: state.preset,
+    halfMoveClock: state.halfMoveClock || 0,
+    positionCounts: state.positionCounts ? { ...state.positionCounts } : {},
+    pieces: state.pieces.map((p) => ({
+      id: p.id,
+      color: p.color,
+      kind: p.kind,
+      pos: posToSparse(p.pos),
+      moved: Boolean(p.moved),
+    })),
+    captured: state.captured.map((c) => ({ ...c })),
+    history: state.history.slice(),
+    lastMove: state.lastMove ? {
+      pieceId: state.lastMove.pieceId,
+      color: state.lastMove.color,
+      kind: state.lastMove.kind,
+      fromPos: posToSparse(state.lastMove.fromPos),
+      toPos: posToSparse(state.lastMove.toPos),
+      captureId: state.lastMove.captureId || null,
+      captureKind: state.lastMove.captureKind || null,
+      axesUsed: state.lastMove.axesUsed ? state.lastMove.axesUsed.slice() : [],
+      isHigherD: Boolean(state.lastMove.isHigherD),
+      promoteTo: state.lastMove.promoteTo || null,
+      castle: state.lastMove.castle || null,
+      givesCheck: Boolean(state.lastMove.givesCheck),
+    } : null,
+  };
+}
+
+export function deserializeState128(raw) {
+  const st = {
+    turn: raw.turn,
+    ply: raw.ply,
+    preset: raw.preset,
+    halfMoveClock: raw.halfMoveClock || 0,
+    positionCounts: raw.positionCounts ? { ...raw.positionCounts } : {},
+    pieces: raw.pieces.map((p) => ({
+      id: p.id,
+      color: p.color,
+      kind: p.kind,
+      pos: makePos(p.pos),
+      moved: Boolean(p.moved),
+    })),
+    captured: (raw.captured || []).map((c) => ({ ...c })),
+    history: (raw.history || []).slice(),
+    lastMove: raw.lastMove ? {
+      ...raw.lastMove,
+      fromPos: makePos(raw.lastMove.fromPos),
+      toPos: makePos(raw.lastMove.toPos),
+    } : null,
+  };
+  if (Object.keys(st.positionCounts).length === 0) {
+    st.positionCounts[getPositionKey(st)] = 1;
+  }
+  return st;
 }
 
 // Active axes: always [0, 1], plus every higher axis k ∈ 2..127 occupied by any piece with pos[k] !== 0.
@@ -204,7 +226,7 @@ function buildPosMap(pieces) {
 }
 
 // ---------------------------------------------------------------------------
-// Universal 128D Attack Geometry
+// Universal 128D Attack Geometry (balanced: sliding higher-D capped at ≤ 2, Q uses 1 or 2 axes)
 // ---------------------------------------------------------------------------
 
 export function isRayClear128(fromPos, toPos, diffs, dist, pieces) {
@@ -214,12 +236,10 @@ export function isRayClear128(fromPos, toPos, diffs, dist, pieces) {
 
   for (const p of pieces) {
     const pp = p.pos;
-    // Fast-check first active axis for step parameter t ∈ [1, dist-1]
     const rel0 = pp[first.axis] - fromPos[first.axis];
     const t = rel0 * s0;
     if (t <= 0 || t >= dist) continue;
 
-    // Verify all other diff axes match from + t * sign
     let match = true;
     for (let j = 1; j < diffs.length; j++) {
       const df = diffs[j];
@@ -231,13 +251,10 @@ export function isRayClear128(fromPos, toPos, diffs, dist, pieces) {
     }
     if (!match) continue;
 
-    // Verify all non-diff axes equal fromPos identically
     for (let i = 0; i < DIMS; i++) {
-      if (fromPos[i] === toPos[i]) {
-        if (pp[i] !== fromPos[i]) {
-          match = false;
-          break;
-        }
+      if (fromPos[i] === toPos[i] && pp[i] !== fromPos[i]) {
+        match = false;
+        break;
       }
     }
     if (match) return false;
@@ -249,11 +266,13 @@ export function canAttack128(attacker, targetPos, pieces) {
   const diffs = getDiffAxes(attacker.pos, targetPos);
   const n = diffs.length;
   if (n === 0) return false;
+  const usesHigherD = diffs.some((d) => d.axis >= 2);
 
   switch (attacker.kind) {
     case 'R': {
       if (n !== 1) return false;
       const dist = Math.abs(diffs[0].delta);
+      if (usesHigherD && dist > HIGHER_D_SLIDE_CAP) return false;
       return isRayClear128(attacker.pos, targetPos, diffs, dist, pieces);
     }
     case 'B': {
@@ -261,16 +280,21 @@ export function canAttack128(attacker, targetPos, pieces) {
       const d0 = Math.abs(diffs[0].delta);
       const d1 = Math.abs(diffs[1].delta);
       if (d0 !== d1) return false;
+      if (usesHigherD && d0 > HIGHER_D_SLIDE_CAP) return false;
       return isRayClear128(attacker.pos, targetPos, diffs, d0, pieces);
     }
     case 'Q': {
+      // Balanced 128D Queen: 1- or 2-axis rays (full 7 on base plane, ≤ 2 along any higher axis)
+      if (n > 2) return false;
       const dist = Math.abs(diffs[0].delta);
       for (let i = 1; i < n; i++) {
         if (Math.abs(diffs[i].delta) !== dist) return false;
       }
+      if (usesHigherD && dist > HIGHER_D_SLIDE_CAP) return false;
       return isRayClear128(attacker.pos, targetPos, diffs, dist, pieces);
     }
     case 'N': {
+      // Full unmodified 128D Knight leap!
       if (n !== 2) return false;
       const d0 = Math.abs(diffs[0].delta);
       const d1 = Math.abs(diffs[1].delta);
@@ -297,6 +321,14 @@ export function canAttack128(attacker, targetPos, pieces) {
     default:
       return false;
   }
+}
+
+export function isSquareAttackedBy(state, targetPos, byColor) {
+  for (const p of state.pieces) {
+    if (p.color !== byColor) continue;
+    if (canAttack128(p, targetPos, state.pieces)) return true;
+  }
+  return false;
 }
 
 export function getCheckAttackers128(state, color) {
@@ -340,12 +372,27 @@ export function applyMove128(state, move, options = { recordHistory: false }) {
   piece.pos = new Int8Array(move.toPos);
   piece.moved = true;
 
+  // Castling: move partner Rook cleanly on base plane
+  if (move.castle && move.rookId && move.rookTo) {
+    const rook = next.pieces.find((p) => p.id === move.rookId);
+    if (rook) {
+      rook.pos = makePos({ 0: move.rookTo[0], 1: move.rookTo[1] });
+      rook.moved = true;
+    }
+  }
+
   if (move.promoteTo) {
     piece.kind = move.promoteTo;
   }
 
   next.turn = opponent(state.turn);
   next.ply = state.ply + 1;
+  next.halfMoveClock = (capturedPiece || piece.kind === 'P' || move.kind === 'P')
+    ? 0
+    : (state.halfMoveClock || 0) + 1;
+
+  const pk = getPositionKey(next);
+  next.positionCounts[pk] = (next.positionCounts[pk] || 0) + 1;
 
   if (options.recordHistory) {
     const givesCheck = isKingInCheck128(next, next.turn);
@@ -372,6 +419,9 @@ export function applyMove128(state, move, options = { recordHistory: false }) {
 export function formatMove128(ply, move) {
   const num = String(ply).padStart(2, '0');
   const side = move.color === 'w' ? 'Б' : 'Ч';
+  if (move.castle) {
+    return `${num}. ${side} ${move.castle}${move.givesCheck ? ' +ШАХ' : ''}`;
+  }
   const k = KIND_META[move.kind].short;
   const sep = move.captureId ? '×' : '→';
   const fromStr = formatPos(move.fromPos, true);
@@ -389,12 +439,18 @@ export function formatMove128(ply, move) {
 // Move Generation & 128D Fork Detection
 // ---------------------------------------------------------------------------
 
-function buildAxisSet(activeAxes, focusAxis) {
-  if (focusAxis === null || focusAxis === undefined || focusAxis < 0 || focusAxis >= DIMS) {
-    return activeAxes;
+// Accepts null, a single axis number, OR an array of open axis numbers (for pinned boards!).
+function buildAxisSet(activeAxes, focusAxes) {
+  if (focusAxes === null || focusAxes === undefined) return activeAxes;
+  const set = new Set(activeAxes);
+  if (Array.isArray(focusAxes)) {
+    for (const ax of focusAxes) {
+      if (Number.isInteger(ax) && ax >= 0 && ax < DIMS) set.add(ax);
+    }
+  } else if (Number.isInteger(focusAxes) && focusAxes >= 0 && focusAxes < DIMS) {
+    set.add(focusAxes);
   }
-  if (activeAxes.includes(focusAxis)) return activeAxes;
-  return [...activeAxes, focusAxis].sort((a, b) => a - b);
+  return [...set].sort((a, b) => a - b);
 }
 
 function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kingInCheckNow) {
@@ -403,7 +459,7 @@ function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kin
   const color = piece.color;
   const seen = new Set();
 
-  const tryAdd = (toPos, captureOnly = false, moveOnly = false, promoteTo = null) => {
+  const tryAdd = (toPos, captureOnly = false, moveOnly = false, promoteTo = null, extra = null) => {
     const key = posKey(toPos);
     if (seen.has(key)) return;
     const occ = posMap.get(key);
@@ -424,6 +480,9 @@ function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kin
       axesUsed: diffs.map((d) => d.axis),
       isHigherD: isHigherD(toPos),
       promoteTo,
+      castle: extra?.castle || null,
+      rookId: extra?.rookId || null,
+      rookTo: extra?.rookTo || null,
       forkTargets: [],
       isFork: false,
       givesCheck: false,
@@ -431,8 +490,10 @@ function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kin
   };
 
   const emitRay = (axisList, signs) => {
+    const usesHigherD = axisList.some((a) => a >= 2);
+    const maxStep = usesHigherD ? HIGHER_D_SLIDE_CAP : 7;
     const cur = new Int8Array(p);
-    for (let step = 1; step <= 7; step++) {
+    for (let step = 1; step <= maxStep; step++) {
       let ok = true;
       for (let i = 0; i < axisList.length; i++) {
         const ax = axisList[i];
@@ -470,29 +531,6 @@ function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kin
         emitRay([a, b], [1, -1]);
         emitRay([a, b], [-1, 1]);
         emitRay([a, b], [-1, -1]);
-      }
-    }
-  }
-
-  if (piece.kind === 'Q') {
-    // 3-axis hyper-diagonals involving base/focus/first active axes (keeps UI crisp & snappy)
-    const triAxes = axes.slice(0, Math.min(axes.length, 6));
-    if (axes.length > 6) {
-      const last = axes[axes.length - 1];
-      if (!triAxes.includes(last)) triAxes.push(last);
-    }
-    for (let i = 0; i < triAxes.length; i++) {
-      for (let j = i + 1; j < triAxes.length; j++) {
-        for (let k = j + 1; k < triAxes.length; k++) {
-          const a = triAxes[i], b = triAxes[j], c = triAxes[k];
-          for (const s1 of [1, -1]) {
-            for (const s2 of [1, -1]) {
-              for (const s3 of [1, -1]) {
-                emitRay([a, b, c], [s1, s2, s3]);
-              }
-            }
-          }
-        }
       }
     }
   }
@@ -545,6 +583,34 @@ function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kin
         }
       }
     }
+
+    // Classic Castling (O-O / O-O-O) on base plane (d1, d2)
+    if (!piece.moved && !kingInCheckNow && !isHigherD(p) && p[0] === 4) {
+      const rank = color === 'w' ? 0 : 7;
+      if (p[1] === rank) {
+        const foe = opponent(color);
+        const tryCastle = (rookFile, emptyFiles, kingDestFile, rookDestFile, label) => {
+          const rookKey = posKey(makePos({ 0: rookFile, 1: rank }));
+          const rook = posMap.get(rookKey);
+          if (!rook || rook.color !== color || rook.kind !== 'R' || rook.moved || isHigherD(rook.pos)) return;
+          for (const ef of emptyFiles) {
+            if (posMap.has(posKey(makePos({ 0: ef, 1: rank })))) return;
+          }
+          const passFile = label === 'O-O' ? 5 : 3;
+          if (isSquareAttackedBy(state, makePos({ 0: passFile, 1: rank }), foe)) return;
+          if (isSquareAttackedBy(state, makePos({ 0: kingDestFile, 1: rank }), foe)) return;
+          tryAdd(
+            makePos({ 0: kingDestFile, 1: rank }),
+            false,
+            true,
+            null,
+            { castle: label, rookId: rook.id, rookTo: [rookDestFile, rank] }
+          );
+        };
+        tryCastle(7, [5, 6], 6, 5, 'O-O');
+        tryCastle(0, [1, 2, 3], 2, 3, 'O-O-O');
+      }
+    }
   }
 
   if (piece.kind === 'P') {
@@ -557,8 +623,7 @@ function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kin
     if (inBounds(1, n1)) {
       const cur = new Int8Array(p);
       cur[1] = n1;
-      const k1 = posKey(cur);
-      if (!posMap.has(k1)) {
+      if (!posMap.has(posKey(cur))) {
         tryAdd(cur, false, true, n1 === promoRank ? 'Q' : null);
         // Forward 2 from starting rank on base plane
         if (!piece.moved && p[1] === startRank && !isHigherD(p)) {
@@ -586,6 +651,18 @@ function generatePseudoMovesForPiece(piece, state, activeAxes, axes, posMap, kin
         }
       }
     }
+
+    // 128D Pawn Shield: quiet ±1 step into any already-active higher axis (a >= 2)
+    for (const a of activeAxes) {
+      if (a < 2) continue;
+      for (const s of [1, -1]) {
+        const na = p[a] + s;
+        if (!inBounds(a, na)) continue;
+        const sh = new Int8Array(p);
+        sh[a] = na;
+        tryAdd(sh, false, true, null);
+      }
+    }
   }
 
   return moves;
@@ -606,7 +683,6 @@ function enrichMoveTactics(nextState, movedPiece, move) {
         });
       }
     }
-    // Sort targets so King / Queen appear first
     targets.sort((a, b) => KIND_META[b.kind].value - KIND_META[a.kind].value);
     move.forkTargets = targets;
     move.isFork = targets.length >= 2;
@@ -614,12 +690,12 @@ function enrichMoveTactics(nextState, movedPiece, move) {
   move.givesCheck = isKingInCheck128(nextState, foe);
 }
 
-export function getPieceLegalMoves(state, pieceId, focusAxis = null, options = { computeForks: true }) {
+export function getPieceLegalMoves(state, pieceId, focusAxes = null, options = { computeForks: true }) {
   const piece = state.pieces.find((p) => p.id === pieceId);
   if (!piece || piece.color !== state.turn) return [];
 
   const activeAxes = getActiveAxes(state);
-  const axes = buildAxisSet(activeAxes, focusAxis);
+  const axes = buildAxisSet(activeAxes, focusAxes);
   const posMap = buildPosMap(state.pieces);
   const inCheckNow = isKingInCheck128(state, state.turn);
 
@@ -641,10 +717,10 @@ export function getPieceLegalMoves(state, pieceId, focusAxis = null, options = {
   return legal;
 }
 
-export function getAllLegalMoves(state, color = state.turn, focusAxis = null, options = { computeForks: false }) {
+export function getAllLegalMoves(state, color = state.turn, focusAxes = null, options = { computeForks: false }) {
   const origTurn = state.turn;
   const activeAxes = getActiveAxes(state);
-  const axes = buildAxisSet(activeAxes, focusAxis);
+  const axes = buildAxisSet(activeAxes, focusAxes);
   const posMap = buildPosMap(state.pieces);
   const inCheckNow = isKingInCheck128(state, color);
   const legal = [];
@@ -671,7 +747,16 @@ export function getAllLegalMoves(state, color = state.turn, focusAxis = null, op
 export function getGameStatus128(state) {
   const attackers = getCheckAttackers128(state, state.turn);
   const inCheck = attackers.length > 0;
-  // Check legality within active axes (since escaping check cannot open a new virgin axis)
+
+  // Draw rules: threefold repetition or 50-move clock
+  const pk = getPositionKey(state);
+  if ((state.positionCounts && state.positionCounts[pk] >= 3)) {
+    return { status: 'draw', reason: 'repetition', winner: null, inCheck, attackers };
+  }
+  if ((state.halfMoveClock || 0) >= 100) {
+    return { status: 'draw', reason: '50-move', winner: null, inCheck, attackers };
+  }
+
   const legal = getAllLegalMoves(state, state.turn, null, { computeForks: false });
   if (legal.length === 0) {
     if (inCheck) {
@@ -686,6 +771,12 @@ export function getGameStatus128(state) {
 // Starting Positions
 // ---------------------------------------------------------------------------
 
+function finalizeInitialState(state) {
+  state.halfMoveClock = 0;
+  state.positionCounts = { [getPositionKey(state)]: 1 };
+  return state;
+}
+
 export function createClassic128State() {
   const back = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
   const pieces = [];
@@ -695,7 +786,7 @@ export function createClassic128State() {
     pieces.push({ id: `bP${x}`, color: 'b', kind: 'P', pos: makePos({ 0: x, 1: 6 }), moved: false });
     pieces.push({ id: `b${back[x]}${x}`, color: 'b', kind: back[x], pos: makePos({ 0: x, 1: 7 }), moved: false });
   }
-  return {
+  return finalizeInitialState({
     turn: 'w',
     ply: 0,
     preset: 'classic',
@@ -703,18 +794,12 @@ export function createClassic128State() {
     captured: [],
     history: [],
     lastMove: null,
-  };
+  });
 }
 
 export function createForkEtude128State() {
-  // «ЭТЮД: 128D ВИЛКА»
-  // Jump White Knight (wN) from d4 (3,3,0) by (+2 on d2, +1 on d42) -> d6 [d₄₂=+1].
-  // From d6 [d₄₂=+1], wN simultaneously attacks:
-  //   1. Black King  at f6 (5,5,0)  -> diff (+2, 0, -1) => ШАХ!
-  //   2. Black Queen at b6 (1,5,0)  -> diff (-2, 0, -1) => ВИЛКА!
-  //   3. Black Rook  at d8 (3,7,0)  -> diff (0, +2, -1) => ВИЛКА!
-  // Plus Black has a Knight floating in d17=+1 so the 128D crystal already glows with depth!
-  return {
+  // White Knight jumps d4 (3,3,0) -> d6 [d₄₂=+1]: TRIPLE royal fork on bK, bQ, bR + CHECK!
+  return finalizeInitialState({
     turn: 'w',
     ply: 0,
     preset: 'etude',
@@ -737,5 +822,5 @@ export function createForkEtude128State() {
     captured: [],
     history: [],
     lastMove: null,
-  };
+  });
 }

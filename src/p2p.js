@@ -92,16 +92,16 @@ function validateAndApply(state, role, msg) {
   const targetPos = makePos(msg.toPos || {});
   const activeSet = new Set(getActiveAxes(state));
   const diffs = getDiffAxes(piece.pos, targetPos);
-  let inferredAxis = (Number.isInteger(msg.focusAxis) && msg.focusAxis >= 2 && msg.focusAxis < DIMS)
-    ? msg.focusAxis
-    : null;
+  const inferredAxes = [];
+  if (Number.isInteger(msg.focusAxis) && msg.focusAxis >= 2 && msg.focusAxis < DIMS) {
+    inferredAxes.push(msg.focusAxis);
+  }
   for (const df of diffs) {
-    if (df.axis >= 2 && !activeSet.has(df.axis)) {
-      inferredAxis = df.axis;
-      break;
+    if (df.axis >= 2 && !activeSet.has(df.axis) && !inferredAxes.includes(df.axis)) {
+      inferredAxes.push(df.axis);
     }
   }
-  const legal = getPieceLegalMoves(state, piece.id, inferredAxis, { computeForks: true });
+  const legal = getPieceLegalMoves(state, piece.id, inferredAxes, { computeForks: true });
   const matched = legal.find((m) => posEquals(m.toPos, targetPos));
   if (!matched) {
     return { error: 'Недопустимый ход в 128D' };

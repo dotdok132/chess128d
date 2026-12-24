@@ -504,9 +504,29 @@ html, body {
   left: 12px;
   bottom: 10px;
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
   pointer-events: none;
+}
+
+.hud-toggle {
+  pointer-events: auto;
+  appearance: none;
+  border: 1px solid var(--brass);
+  background: var(--bg-console);
+  color: var(--brass);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.hud-toggle.is-hyper {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+  color: #f5f2ea;
 }
 
 .hud-chip {
@@ -975,5 +995,9 @@ dialog::backdrop {
   }
   .rules-grid {
     grid-template-columns: 1fr;
+  }
+  .axis-btn {
+    height: 22px;
+    font-size: 8.5px;
   }
 }

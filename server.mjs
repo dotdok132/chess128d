@@ -298,17 +298,17 @@ export function createServer() {
           const targetPos = makePos(body.toPos);
           const activeSet = new Set(getActiveAxes(room.state));
           const diffs = getDiffAxes(piece.pos, targetPos);
-          let inferredAxis = (Number.isInteger(body.focusAxis) && body.focusAxis >= 2 && body.focusAxis < DIMS)
-            ? body.focusAxis
-            : null;
+          const inferredAxes = [];
+          if (Number.isInteger(body.focusAxis) && body.focusAxis >= 2 && body.focusAxis < DIMS) {
+            inferredAxes.push(body.focusAxis);
+          }
           for (const df of diffs) {
-            if (df.axis >= 2 && !activeSet.has(df.axis)) {
-              inferredAxis = df.axis;
-              break;
+            if (df.axis >= 2 && !activeSet.has(df.axis) && !inferredAxes.includes(df.axis)) {
+              inferredAxes.push(df.axis);
             }
           }
 
-          const legal = getPieceLegalMoves(room.state, piece.id, inferredAxis, { computeForks: true });
+          const legal = getPieceLegalMoves(room.state, piece.id, inferredAxes, { computeForks: true });
           const matched = legal.find((m) => posEquals(m.toPos, targetPos));
           if (!matched) {
             return sendJson(res, 400, { error: 'Недопустимый ход в 128D' });

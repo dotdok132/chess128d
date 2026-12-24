@@ -47,10 +47,10 @@
         <canvas id="polytope-canvas" class="polytope-canvas" aria-label="128-мерная шахматная позиция и открытые доски 8×8"></canvas>
 
         <div class="viewport-hud-bl">
-          <span class="hud-chip"><strong>ЛКМ:</strong> 3D-вращение</span>
-          <span class="hud-chip"><strong>ПКМ / Shift:</strong> 128D-выворачивание</span>
+          <button id="btn-drag-mode" type="button" class="hud-toggle">ТЯГА: 3D</button>
+          <span class="hud-chip"><strong>ЛКМ:</strong> вращение</span>
+          <span class="hud-chip"><strong>ПКМ / Shift:</strong> 128D</span>
           <span class="hud-chip"><strong>Колесо:</strong> зум</span>
-          <span class="hud-chip"><strong>Клик по оси 03–128:</strong> открыть её доску 8×8</span>
         </div>
 
         <div id="camera-readout" class="viewport-hud-br">
@@ -133,12 +133,12 @@
         <div class="rules-col">
           <h3>ГЕОМЕТРИЯ ФИГУР В 128D</h3>
           <ul>
-            <li><strong>Ладья (Л):</strong> луч вдоль любой <strong>1 оси</strong>.</li>
-            <li><strong>Слон (С):</strong> диагональ по любым <strong>2 осям</strong>.</li>
-            <li><strong>Ферзь (Ф):</strong> луч одновременно по <strong>1, 2, 3… любым осям</strong> с равным шагом.</li>
-            <li><strong>Конь (К):</strong> прыжок <code>±2</code> по одной оси и <code>±1</code> по любой другой — <strong>до 32 512 ходов</strong>!</li>
-            <li><strong>Король (Кр):</strong> шаг <code>±1</code> по 1 или 2 осям.</li>
-            <li><strong>Пешка (п):</strong> шаг вперёд по <code>d₂</code>; взятие по диагонали <code>(+1 по d₂, ±1 по любой оси)</code>.</li>
+            <li><strong>Ладья (Л):</strong> луч вдоль любой <strong>1 оси</strong> (до 2 кл. в старших осях).</li>
+            <li><strong>Слон (С):</strong> диагональ по любым <strong>2 осям</strong> (до 2 кл. в старших осях).</li>
+            <li><strong>Ферзь (Ф):</strong> луч по <strong>1 или 2 осям</strong> (полная длина на базе, до 2 кл. в старших осях).</li>
+            <li><strong>Конь (К):</strong> полный прыжок <code>±2, ±1</code> по любой паре из 128 осей!</li>
+            <li><strong>Король (Кр):</strong> шаг <code>±1</code> по 1–2 осям + рокировка <code>O-O / O-O-O</code>.</li>
+            <li><strong>Пешка (п):</strong> шаг по <code>d₂</code>, тихий шаг <code>±1</code> в любую открытую ось (щит 128D) и взятие <code>(+1 по d₂, ±1 по любой оси)</code>.</li>
           </ul>
         </div>
 

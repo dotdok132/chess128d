@@ -208,6 +208,8 @@ export class Polytope128Renderer {
     this.zoom = 0.98;
     this.autoRotate = false;
     this.hyperAngleDeg = 0;
+    this.sideYaw = 0;          // 0 = White perspective, Math.PI = Black perspective
+    this.defaultDragMode = 'orbit'; // 'orbit' | 'hyper' (touch/trackpad toggle)
 
     this.velYaw = 0;
     this.velPitch = 0;
@@ -292,38 +294,48 @@ export class Polytope128Renderer {
     this.callbacks.onHyperAngle?.(this.hyperAngleDeg);
   }
 
+  setPerspectiveSide(color) {
+    const nextYaw = color === 'b' ? Math.PI : 0;
+    if (this.sideYaw !== nextYaw) {
+      this.sideYaw = nextYaw;
+      this.setCameraPreset('3d', this.snapshot?.pairedWith ?? 0);
+    }
+  }
+
+  setDefaultDragMode(mode) {
+    this.defaultDragMode = mode === 'hyper' ? 'hyper' : 'orbit';
+  }
+
   setCameraPreset(preset, pairedWith = 0) {
     this.velYaw = 0;
     this.velPitch = 0;
+    const sy = this.sideYaw || 0;
 
     if (preset === '3d') {
       this.autoRotate = false;
       this.zoom = 0.98;
-      this.R3 = mat3Mul(mat3RotX(0.42), mat3RotY(-0.58));
+      this.R3 = mat3Mul(mat3RotX(0.42), mat3RotY(-0.58 + sy));
     } else if (preset === 'board') {
-      // Face the currently open dimension board (pairedWith × focusAxis) straight-on!
       this.autoRotate = false;
       this.zoom = 1.06;
       if (pairedWith === 0) {
-        // d1 × focusAxis sits in XY plane -> face from +Z
-        this.R3 = mat3Mul(mat3RotX(0.06), mat3RotY(0));
+        this.R3 = mat3Mul(mat3RotX(0.06), mat3RotY(sy));
       } else {
-        // d2 × focusAxis sits in ZY plane -> face from +X
-        this.R3 = mat3Mul(mat3RotX(0.06), mat3RotY(-Math.PI / 2));
+        this.R3 = mat3Mul(mat3RotX(0.06), mat3RotY(-Math.PI / 2 + sy));
       }
     } else if (preset === 'top') {
       this.autoRotate = false;
       this.zoom = 1.05;
-      this.R3 = mat3RotX(1.48);
+      this.R3 = mat3Mul(mat3RotX(1.48), mat3RotY(sy));
     } else if (preset === 'petrie') {
       this.autoRotate = false;
       this.zoom = 0.88;
-      this.R3 = mat3Mul(mat3RotX(0.55), mat3RotY(0.78));
+      this.R3 = mat3Mul(mat3RotX(0.55), mat3RotY(0.78 + sy));
       this.applyHyperRotation(38, 24);
     } else if (preset === 'auto') {
       this.autoRotate = true;
       this.zoom = 0.94;
-      this.R3 = mat3Mul(mat3RotX(0.38), mat3RotY(-0.5));
+      this.R3 = mat3Mul(mat3RotX(0.38), mat3RotY(-0.5 + sy));
     }
   }
 
@@ -351,8 +363,8 @@ export class Polytope128Renderer {
   }
 
   // Exact projection from Z^128 -> R^3 -> screen (sx, sy, z, persp)
-  project128(pos, scaleOverride = 1) {
-    let lx = 0, ly = 0, lz = 0;
+  project128(pos, scaleOverride = 1, ox = 0, oy = 0, oz = 0) {
+    let lx = ox, ly = oy, lz = oz;
     for (let i = 0; i < DIMS; i++) {
       const eff = i < 2 ? pos[i] - 3.5 : pos[i];
       if (eff === 0) continue;
@@ -409,7 +421,7 @@ export class Polytope128Renderer {
     this.canvas.addEventListener('pointerdown', (e) => {
       this.dragging = true;
       this.dragMoved = false;
-      this.dragMode = (e.button === 2 || e.shiftKey) ? 'hyper' : 'orbit';
+      this.dragMode = (e.button === 2 || e.shiftKey) ? 'hyper' : this.defaultDragMode;
       this.downX = this.lastX = e.clientX;
       this.downY = this.lastY = e.clientY;
       this.velYaw = 0;
@@ -445,6 +457,13 @@ export class Polytope128Renderer {
         return;
       }
 
+      // Tight priority for selecting another friendly piece cleanly before checking nearby move squares
+      const friendlyHit = this.pickFriendlyPiece(px, py);
+      if (friendlyHit) {
+        this.canvas.classList.add('is-pointer');
+        this.callbacks.onHoverPiece(friendlyHit.piece.id);
+        return;
+      }
       const moveHit = this.pickMove(px, py);
       if (moveHit) {
         this.canvas.classList.add('is-pointer');
@@ -470,6 +489,11 @@ export class Polytope128Renderer {
         const rect = this.canvas.getBoundingClientRect();
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
+        const friendlyHit = this.pickFriendlyPiece(px, py);
+        if (friendlyHit) {
+          this.callbacks.onClickPiece(friendlyHit.piece.id);
+          return;
+        }
         const moveHit = this.pickMove(px, py);
         if (moveHit) {
           this.callbacks.onClickMove(moveHit.move);
@@ -491,14 +515,37 @@ export class Polytope128Renderer {
     }, { passive: false });
   }
 
+  pickFriendlyPiece(px, py) {
+    if (!this.snapshot) return null;
+    const { state, selectedPieceId } = this.snapshot;
+    let best = null;
+    let bestScore = Infinity;
+    for (const item of this.hitPieces) {
+      if (item.piece.color !== state.turn || item.piece.id === selectedPieceId) continue;
+      const d = Math.hypot(px - item.sx, py - item.sy);
+      if (d < 16) {
+        const score = d - item.z * 1.3;
+        if (score < bestScore) {
+          bestScore = score;
+          best = item;
+        }
+      }
+    }
+    return best;
+  }
+
   pickMove(px, py) {
     let best = null;
-    let bestDist = 23;
+    let bestScore = Infinity;
     for (const item of this.hitMoves) {
       const d = Math.hypot(px - item.sx, py - item.sy);
-      if (d < bestDist) {
-        bestDist = d;
-        best = item;
+      if (d < 22) {
+        // Depth-aware picking: front-most squares always beat occluded rear boards
+        const score = d - item.z * 1.4;
+        if (score < bestScore) {
+          bestScore = score;
+          best = item;
+        }
       }
     }
     return best;
@@ -726,8 +773,8 @@ export class Polytope128Renderer {
       return this.project128(v);
     });
     const botC = cornerPts.map(([x, y]) => {
-      const v = new Float64Array(DIMS); v[0] = x; v[1] = y; v[2] = thickness;
-      return this.project128(v);
+      const v = new Float64Array(DIMS); v[0] = x; v[1] = y;
+      return this.project128(v, 1, 0, thickness, 0);
     });
 
     for (let i = 0; i < 4; i++) {

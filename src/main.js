@@ -13,7 +13,9 @@ import {
   getActiveAxes,
   getGameStatus128,
   getPieceLegalMoves,
+  makePos,
   posToSparse,
+  serializeState128,
   applyMove128,
 } from './engine128.js';
 import { chooseBestMove128 } from './ai128.js';
@@ -63,6 +65,7 @@ const elBtnReset = document.getElementById('btn-reset');
 const elBtnTheme = document.getElementById('btn-theme');
 const elBtnPairToggle = document.getElementById('btn-pair-toggle');
 const elBtnPinMode = document.getElementById('btn-pin-mode');
+const elBtnDragMode = document.getElementById('btn-drag-mode');
 const elOpenChips = document.getElementById('open-boards-chips');
 const elHudFocus = document.getElementById('hud-focus-axis');
 const elHudActive = document.getElementById('hud-active-count');
@@ -189,7 +192,8 @@ function refreshSelectedMoves() {
     ui.legalMovesForSelected = [];
     return;
   }
-  ui.legalMovesForSelected = getPieceLegalMoves(ui.state, ui.selectedPieceId, ui.focusAxis, { computeForks: true });
+  // Pass ALL open/pinned dimension boards so every pinned 8×8 board shows live legal moves!
+  ui.legalMovesForSelected = getPieceLegalMoves(ui.state, ui.selectedPieceId, ui.openAxes, { computeForks: true });
 }
 
 function openDimensionBoard(axis, shouldPin = false) {
@@ -417,6 +421,9 @@ function updateHeaderAndLog() {
   if (ui.gameStatus.status === 'checkmate') {
     elStatusStamp.hidden = false;
     elStatusStamp.textContent = `МАТ · ${ui.gameStatus.winner === 'w' ? 'БЕЛЫЕ' : 'ЧЁРНЫЕ'}`;
+  } else if (ui.gameStatus.status === 'draw') {
+    elStatusStamp.hidden = false;
+    elStatusStamp.textContent = ui.gameStatus.reason === 'repetition' ? 'НИЧЬЯ · ПОВТОР' : 'НИЧЬЯ · 50 ХОДОВ';
   } else if (ui.gameStatus.status === 'stalemate') {
     elStatusStamp.hidden = false;
     elStatusStamp.textContent = 'ПАТ';
@@ -533,26 +540,70 @@ async function commitMove(move) {
   }
 }
 
+let aiWorker = null;
+let aiReqSeq = 0;
+
+function getAiWorker() {
+  if (typeof Worker === 'undefined') return null;
+  if (!aiWorker) {
+    try {
+      aiWorker = new Worker(new URL('./ai-worker.js', import.meta.url), { type: 'module' });
+    } catch {
+      aiWorker = null;
+    }
+  }
+  return aiWorker;
+}
+
+function finishAIMove(res) {
+  ui.aiThinking = false;
+  if (res && res.move) {
+    const moveObj = {
+      ...res.move,
+      fromPos: res.move.fromPos instanceof Int8Array ? res.move.fromPos : makePos(res.move.fromPos),
+      toPos: res.move.toPos instanceof Int8Array ? res.move.toPos : makePos(res.move.toPos),
+    };
+    const scoreFmt = (res.score / 100).toFixed(2);
+    elAiTelemetry.textContent = `УЗЛЫ:${res.nodes} · ${res.score >= 0 ? '+' : ''}${scoreFmt} · ${res.elapsedMs}МС`;
+    ui.undoStack.push(cloneState(ui.state));
+    renderer.triggerMoveAnimation(moveObj.pieceId, moveObj.fromPos, moveObj.toPos);
+    ui.state = applyMove128(ui.state, moveObj, { recordHistory: true });
+  } else {
+    elAiTelemetry.textContent = 'ГОТОВ';
+  }
+  ui.gameStatus = getGameStatus128(ui.state);
+  syncUI();
+}
+
 function triggerAI() {
   ui.aiThinking = true;
   elAiTelemetry.textContent = 'РАСЧЁТ...';
   elBtnUndo.disabled = true;
 
+  const worker = getAiWorker();
+  if (worker) {
+    const reqId = ++aiReqSeq;
+    const onMsg = (ev) => {
+      if (!ev.data || ev.data.id !== reqId) return;
+      worker.removeEventListener('message', onMsg);
+      worker.removeEventListener('error', onErr);
+      if (ev.data.ok) finishAIMove(ev.data);
+      else finishAIMove(chooseBestMove128(ui.state, 'b', 2));
+    };
+    const onErr = () => {
+      worker.removeEventListener('message', onMsg);
+      worker.removeEventListener('error', onErr);
+      finishAIMove(chooseBestMove128(ui.state, 'b', 2));
+    };
+    worker.addEventListener('message', onMsg);
+    worker.addEventListener('error', onErr);
+    worker.postMessage({ id: reqId, state: serializeState128(ui.state), color: 'b', depth: 2, timeBudgetMs: 600 });
+    return;
+  }
+
   setTimeout(() => {
-    const res = chooseBestMove128(ui.state, 'b', 2);
-    ui.aiThinking = false;
-    if (res.move) {
-      const scoreFmt = (res.score / 100).toFixed(2);
-      elAiTelemetry.textContent = `УЗЛЫ:${res.nodes} · ${res.score >= 0 ? '+' : ''}${scoreFmt} · ${res.elapsedMs}МС`;
-      ui.undoStack.push(cloneState(ui.state));
-      renderer.triggerMoveAnimation(res.move.pieceId, res.move.fromPos, res.move.toPos);
-      ui.state = applyMove128(ui.state, res.move, { recordHistory: true });
-    } else {
-      elAiTelemetry.textContent = 'ГОТОВ';
-    }
-    ui.gameStatus = getGameStatus128(ui.state);
-    syncUI();
-  }, 60);
+    finishAIMove(chooseBestMove128(ui.state, 'b', 2));
+  }, 40);
 }
 
 function loadPreset(preset) {
@@ -767,6 +818,7 @@ function enterServerRoom(data) {
   ui.vsAI = false;
   saveSession(data.code, data.token);
   updateUrlRoom(data.code);
+  renderer.setPerspectiveSide(data.role);
   applyRoomPayload(data.room, true);
   connectEventStream(data.code, data.token);
 }
@@ -781,6 +833,7 @@ function enterP2PRoom(handle) {
   ui.online.error = '';
   ui.vsAI = false;
   updateUrlRoom(handle.code);
+  renderer.setPerspectiveSide(handle.role);
   applyRoomPayload(handle.room, true);
 }
 
@@ -827,6 +880,7 @@ function leaveOnlineRoom() {
   ui.online.version = 0;
   ui.online.error = '';
   ui.vsAI = true;
+  renderer.setPerspectiveSide('w');
   updateUrlRoom(null);
   loadPreset('classic');
 }
@@ -889,6 +943,15 @@ elBtnPinMode.addEventListener('click', () => {
   ui.pinMode = !ui.pinMode;
   renderAxisDeck();
 });
+
+if (elBtnDragMode) {
+  elBtnDragMode.addEventListener('click', () => {
+    const next = elBtnDragMode.classList.contains('is-hyper') ? 'orbit' : 'hyper';
+    elBtnDragMode.classList.toggle('is-hyper', next === 'hyper');
+    elBtnDragMode.textContent = next === 'hyper' ? 'ТЯГА: 128D' : 'ТЯГА: 3D';
+    renderer.setDefaultDragMode(next);
+  });
+}
 
 for (const [name, btn] of Object.entries(camButtons)) {
   btn.addEventListener('click', () => {
