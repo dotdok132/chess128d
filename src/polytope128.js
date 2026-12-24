@@ -12,6 +12,7 @@ import {
   posEquals,
   posKey,
 } from './engine128.js';
+import { getPieceSprite } from './pieces.js';
 
 function mat3Mul(A, B) {
   // 3×3 row-major matrix multiply
@@ -644,9 +645,9 @@ export class Polytope128Renderer {
       this.hitPieces.push({
         piece: p,
         sx: proj.sx,
-        sy: proj.sy - 10 * proj.persp,
+        sy: proj.sy - 14 * proj.persp,
         z: proj.z,
-        radius: 18 * proj.persp * this.zoom,
+        radius: 21 * proj.persp * this.zoom,
       });
     }
 
@@ -1029,95 +1030,40 @@ export class Polytope128Renderer {
   }
 
   drawPiece3D(ctx, pal, piece, proj, isSelected, isHovered) {
-    const s = 0.98 * proj.persp * this.zoom;
+    const s = proj.persp * this.zoom;
     const x = proj.sx;
     const y = proj.sy;
-    const isWhite = piece.color === 'w';
 
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    // Grounded elliptical contact shadow on the tile
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
     ctx.beginPath();
-    ctx.ellipse(x, y + 2 * s, 11.5 * s, 4.5 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 2.5 * s, 12.5 * s, 4.8 * s, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Selection / hover base ring
     if (isSelected || isHovered) {
       ctx.strokeStyle = isSelected ? pal.cobalt : pal.brass;
-      ctx.lineWidth = isSelected ? 2.2 : 1.5;
+      ctx.lineWidth = isSelected ? 2.3 : 1.6;
       ctx.beginPath();
-      ctx.ellipse(x, y + 1 * s, 15.5 * s, 6.8 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 1.5 * s, 16.5 * s, 7.2 * s, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    const grad = ctx.createLinearGradient(x - 10 * s, y - 28 * s, x + 10 * s, y + 2 * s);
-    if (isWhite) {
-      grad.addColorStop(0, pal.whiteFillTop);
-      grad.addColorStop(1, pal.whiteFillBot);
+    const sprite = getPieceSprite(piece.color, piece.kind);
+    const size = 40 * s;
+    if (sprite) {
+      // Anchor Staunton pedestal (approx y=39.5 of 45) directly onto tile center (x, y)
+      ctx.drawImage(sprite, x - size * 0.5, y - size * 0.875, size, size);
     } else {
-      grad.addColorStop(0, pal.blackFillTop);
-      grad.addColorStop(1, pal.blackFillBot);
+      // Brief single-frame fallback while data-URI sprite finishes decoding
+      ctx.fillStyle = piece.color === 'w' ? pal.whiteFillTop : pal.blackFillTop;
+      ctx.strokeStyle = piece.color === 'w' ? pal.whiteStroke : pal.blackRim;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y - 14 * s, 10 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
-    const stroke = isWhite ? pal.whiteStroke : pal.blackStroke;
-    const rim = isWhite ? 'rgba(255,255,255,0.65)' : pal.blackRim;
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(s, s);
-    ctx.fillStyle = grad;
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1.65;
-    ctx.lineJoin = 'round';
-
-    ctx.beginPath();
-    ctx.moveTo(-10, 1); ctx.lineTo(10, 1); ctx.lineTo(8, -4); ctx.lineTo(-8, -4); ctx.closePath();
-    ctx.fill(); ctx.stroke();
-
-    ctx.beginPath();
-    switch (piece.kind) {
-      case 'K':
-        ctx.moveTo(-7.5, -4); ctx.lineTo(-6, -15); ctx.lineTo(-9, -20); ctx.lineTo(-4, -18);
-        ctx.lineTo(0, -26); ctx.lineTo(4, -18); ctx.lineTo(9, -20); ctx.lineTo(6, -15); ctx.lineTo(7.5, -4);
-        ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(0, -33); ctx.lineTo(0, -26); ctx.moveTo(-3.5, -29.5); ctx.lineTo(3.5, -29.5); ctx.stroke();
-        break;
-      case 'Q':
-        ctx.moveTo(-8, -4); ctx.lineTo(-10, -22); ctx.lineTo(-4.5, -15); ctx.lineTo(0, -26);
-        ctx.lineTo(4.5, -15); ctx.lineTo(10, -22); ctx.lineTo(8, -4);
-        ctx.closePath(); ctx.fill(); ctx.stroke();
-        for (const [cx, cy] of [[-10, -23.5], [0, -27.5], [10, -23.5]]) {
-          ctx.beginPath(); ctx.arc(cx, cy, 2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        }
-        break;
-      case 'R':
-        ctx.moveTo(-7.5, -4); ctx.lineTo(-6.5, -19); ctx.lineTo(-9, -20); ctx.lineTo(-9, -25);
-        ctx.lineTo(-5, -25); ctx.lineTo(-5, -22); ctx.lineTo(-2, -22); ctx.lineTo(-2, -25);
-        ctx.lineTo(2, -25); ctx.lineTo(2, -22); ctx.lineTo(5, -22); ctx.lineTo(5, -25);
-        ctx.lineTo(9, -25); ctx.lineTo(9, -20); ctx.lineTo(6.5, -19); ctx.lineTo(7.5, -4);
-        ctx.closePath(); ctx.fill(); ctx.stroke();
-        break;
-      case 'B':
-        ctx.moveTo(-6.5, -4); ctx.quadraticCurveTo(-8, -14, -3, -21); ctx.lineTo(0, -26);
-        ctx.lineTo(3, -21); ctx.quadraticCurveTo(8, -14, 6.5, -4);
-        ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.beginPath(); ctx.arc(0, -27.5, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.strokeStyle = rim; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(-2, -16); ctx.lineTo(3, -12); ctx.stroke();
-        break;
-      case 'N':
-        ctx.moveTo(-7.5, -4); ctx.lineTo(-5.5, -12); ctx.lineTo(-9, -15); ctx.lineTo(-8, -19);
-        ctx.lineTo(-2, -26); ctx.lineTo(1, -28); ctx.lineTo(2, -23); ctx.lineTo(7.5, -16); ctx.lineTo(7, -4);
-        ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = rim; ctx.beginPath(); ctx.arc(-2.5, -20.5, 1.3, 0, Math.PI * 2); ctx.fill();
-        break;
-      default:
-        ctx.moveTo(-6, -4); ctx.quadraticCurveTo(-5, -12, -2.5, -14); ctx.lineTo(2.5, -14);
-        ctx.quadraticCurveTo(5, -12, 6, -4); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.beginPath(); ctx.arc(0, -18.5, 4.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        break;
-    }
-
-    ctx.strokeStyle = rim; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(-6.5, -5.5); ctx.lineTo(6.5, -5.5); ctx.stroke();
-    ctx.restore();
   }
 
   drawMoveNode3D(ctx, pal, move, proj, isHovered) {
