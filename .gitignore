@@ -1,3 +1,6 @@
 .DS_Store
 *.log
 node_modules/
+native/chess128d
+native/test_engine
+
