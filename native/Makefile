@@ -6,7 +6,7 @@ SDL_GL   := $(shell pkg-config --cflags --libs sdl2 gl freetype2) -ldl
 
 all: chess128d test_engine
 
-chess128d: main.cpp engine128.hpp meshes.hpp text_gl.hpp gl_loader.hpp
+chess128d: main.cpp engine128.hpp meshes.hpp settings.hpp text_gl.hpp gl_loader.hpp
 	$(CXX) $(CXXFLAGS) main.cpp $(SDL_GL) -o chess128d
 
 test_engine: test_engine.cpp engine128.hpp

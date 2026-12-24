@@ -58,8 +58,13 @@ public:
     const uint32_t extras[] = {
       0x00B7, // ·
       0x00D7, // ×
+      0x2190, // ←
+      0x2191, // ↑
       0x2192, // →
+      0x2193, // ↓
       0x2212, // −
+      0x25C0, // ◀
+      0x25B6, // ▶
       0x2080,0x2081,0x2082,0x2083,0x2084,0x2085,0x2086,0x2087,0x2088,0x2089, // ₀..₉
       0x00B0, // °
       0x2014, // —
@@ -196,6 +201,21 @@ public:
     drawRect(x, y+h-1, w, 1, sw, sh, er, eg, eb, ea);
     drawRect(x, y, 1, h, sw, sh, er, eg, eb, ea);
     drawRect(x+w-1, y, 1, h, sw, sh, er, eg, eb, ea);
+  }
+
+  float measureText(const std::string& utf8, float scale) const {
+    float cx = 0.0f;
+    size_t i = 0;
+    while (i < utf8.size()) {
+      uint32_t cp = decodeUtf8(utf8, i);
+      auto it = glyphs.find(cp);
+      if (it == glyphs.end()) {
+        cx += 9.0f * scale;
+      } else {
+        cx += it->second.advance * scale;
+      }
+    }
+    return cx;
   }
 
   void drawText(const std::string& utf8, float x, float y, float scale,
